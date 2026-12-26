@@ -1,0 +1,50 @@
+{
+  "locally-committed-changes-oss.png": {
+    "url": "https://peateasea.de/assets/images/sourcetree-locally-committed-changes-oss.png",
+    "sha256": "5c2f3aa67ea966c12002b320637e395adb68b416303e48d8e5f57daf05a5e55d"
+  },
+  "stage-readme-and-show-diff-oss.png": {
+    "url": "https://peateasea.de/assets/images/sourcetree-stage-readme-and-show-diff-oss.png",
+    "sha256": "47c5e177501f86d7245fd142ca56bd71a8d67082d5b2464fc090d2e0dd415fd8"
+  },
+  "uncommitted-changes-oss.png": {
+    "url": "https://peateasea.de/assets/images/sourcetree-uncommitted-changes-oss.png",
+    "sha256": "3d38791c25f90aca618fa969a95519a41ccb2b8b78e9d295c1e55fcfb7144468"
+  },
+  "local-repos-screen.png": {
+    "url": "https://peateasea.de/assets/images/sourcetree-local-repos-screen.png",
+    "sha256": "9ebbaf392ad83d37fa895323079b3da747cb1c7b6503b3ee04180eb57098a890"
+  },
+  "clone-repository-settings-successful-oss.png": {
+    "url": "https://peateasea.de/assets/images/sourcetree-clone-repository-settings-successful-oss.png",
+    "sha256": "45e20f5307714a9ae37442b5e423028279fbccd3c03b82f00cdf517ad8cb4d77"
+  },
+  "push-settings-oss.png": {
+    "url": "https://peateasea.de/assets/images/sourcetree-push-settings-oss.png",
+    "sha256": "15550baced039218af38bb3c45f637fbf146b50c8f8833b901b6435582617d6f"
+  },
+  "create-branch.png": {
+    "url": "https://images.ctfassets.net/zsv3d0ugroxu/b7jOScZeu25lQ-oxgiLNr/f498a82e6fe8061b7abfb1d2db3de9fc/CreateBranchST1.png",
+    "sha256": "918c531332b129586fd9edc87533019a0b7f359d9b5aa3c162e40b43c06863b9"
+  },
+  "DeleteBranchST1.png": {
+    "url": "https://images.ctfassets.net/zsv3d0ugroxu/ohOWM6RnBrtd1VVAcLcwX/41d8c02661b524961c10729eaa5d728c/DeleteBranchST1.png",
+    "sha256": "4b2f97674191a6b502f1f8e73d98cfb70cc22463087b7b4f82bfe743ce7dd4c9"
+  },
+  "merge.png": {
+    "url": "https://images.ctfassets.net/zsv3d0ugroxu/y6lnwpaAilizM9qa968xe/048a82607d4d54ed6acf8a3521397a05/BranchMerge.png",
+    "sha256": "6ea985faca76185c3c4380177e32a6efcb783cdcf653b846a51470ef80c5d5e3"
+  },
+  "git-flow.png": {
+    "url": "https://images.ctfassets.net/zsv3d0ugroxu/4WnGLsCRiInEbtIu0rSf8/030422f85f9ae2069cca5ae480de6130/GitFlowInitialise.png",
+    "sha256": "346b0bb5cc7bd020d2214cedb1af7c7ffd21a7b7eb9765677e8ba9673df35c9d"
+  },
+  "CheckoutBranchST1.png": {
+    "url": "https://images.ctfassets.net/zsv3d0ugroxu/HjRtY07wpqbNEwLmYTAJT/37334de1211c039e72ffc27cbb8b43e2/CheckoutBranchST1.png",
+    "sha256": "5626a4462bd0418674dff4366d75b603ae1ffee41fc3d8dd3ea1e1fc6ddaa0f2"
+  },
+  "dark-original.gif": {
+    "url": "https://blog.sourcetreeapp.com/files/2019/01/1.gif",
+    "sha256": "21d8617bc705e70795ebc7411c781a412396329956d675f6742e0c103d49914f"
+  }
+}

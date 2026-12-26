@@ -1,0 +1,30 @@
+[package]
+name = "gitaa"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Native macOS Git and Mercurial client"
+publish = false
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+percent-encoding = "2"
+url = { version = "2", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSGeometry", "NSObject", "NSValue", "NSData", "NSURL", "NSRunLoop", "NSThread", "NSNotification", "NSObjCRuntime", "NSTimer", "NSRange", "NSAttributedString", "NSProcessInfo"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSRunningApplication", "objc2-core-foundation", "NSApplication", "NSWindow", "NSResponder", "NSView", "NSControl", "NSButton", "NSColor", "NSFont", "NSImage", "NSTableView", "NSTableRowView", "NSTableColumn", "NSOutlineView", "NSScrollView", "NSSplitView", "NSMenu", "NSMenuItem", "NSTextField", "NSCell", "NSText", "NSGraphicsContext", "NSBezierPath", "NSPanel", "NSAlert", "NSEvent", "NSWorkspace", "NSAppearance", "NSScreen", "NSImageView"] }
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+lto = "fat"
+strip = "symbols"
+
+[[test]]
+name = "appkit"
+path = "tests/appkit.rs"
+harness = false

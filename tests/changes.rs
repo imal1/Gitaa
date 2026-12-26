@@ -1,0 +1,741 @@
+use gitaa::{
+    config::Config,
+    runner::{Job, Runner},
+    vcs::{
+        graph::Graph,
+        patch::{Apply, Patch},
+    },
+};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+static N: AtomicU64 = AtomicU64::new(0);
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "gitaa-fixture-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        let f = Fixture(path);
+        f.git(&["init", "--quiet", "--initial-branch=main"]);
+        f.git(&["config", "user.name", "Gitaa Test"]);
+        f.git(&["config", "user.email", "test@example.invalid"]);
+        f.git(&["config", "commit.gpgsign", "false"]);
+        f.git(&["config", "core.hooksPath", "/dev/null"]);
+        f
+    }
+    fn run(&self, j: Job) -> String {
+        self.runner().text(j).unwrap()
+    }
+    fn runner(&self) -> Runner {
+        Runner::new(&self.0, Config::default())
+    }
+    fn git(&self, args: &[&str]) -> String {
+        self.run(Job::git(args))
+    }
+    fn patch(&self, args: &[&str]) -> Patch {
+        Patch::parse(self.runner().bytes(Job::git(args).allow(1)).unwrap(), false)
+    }
+    fn select(&self, p: &Patch, ns: &[usize], mode: Apply) {
+        let bytes = p.select(&ns.iter().copied().collect::<BTreeSet<_>>(), mode).unwrap();
+        self.run(mode.command(bytes));
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+#[test]
+fn line_stage_unstage_never_changes_worktree() {
+    let f = Fixture::new();
+    let path = f.0.join("中文 a.txt");
+    fs::write(&path, "before\nsame\nend\n").unwrap();
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "initial"]);
+    let after = "before\none\ntwo\nsame\nlast\nend\n";
+    fs::write(&path, after).unwrap();
+    let p = f.patch(&["diff"]);
+    let changed = p.changes().collect::<Vec<_>>();
+    f.select(&p, &[changed[1], changed[2]], Apply::Stage);
+    assert_eq!(f.git(&["show", ":中文 a.txt"]), "before\ntwo\nsame\nlast\nend");
+    let p = f.patch(&["diff", "--cached"]);
+    f.select(&p, &[p.changes().next().unwrap()], Apply::Unstage);
+    assert_eq!(f.git(&["show", ":中文 a.txt"]), "before\nsame\nlast\nend");
+    assert_eq!(fs::read_to_string(path).unwrap(), after);
+}
+#[test]
+fn separated_hunks_and_no_final_newline() {
+    let f = Fixture::new();
+    let path = f.0.join("a");
+    fs::write(&path, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj").unwrap();
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "initial"]);
+    fs::write(&path, "X\nY\na\nb\nc\nd\ne\nf\ng\nh\ni\nJ").unwrap();
+    let p = f.patch(&["diff", "-U1"]);
+    let hunk = p.hunk(p.changes().last().unwrap());
+    f.run(Apply::Stage.command(p.select(&hunk, Apply::Stage).unwrap()));
+    assert_eq!(f.git(&["show", ":a"]), "a\nb\nc\nd\ne\nf\ng\nh\ni\nJ");
+    let p = f.patch(&["diff"]);
+    f.select(&p, &[p.changes().next().unwrap()], Apply::Discard);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Y\na\nb\nc\nd\ne\nf\ng\nh\ni\nJ");
+}
+#[test]
+fn new_file_partial_unstage() {
+    let f = Fixture::new();
+    fs::write(f.0.join("new"), "a\nb\nc\n").unwrap();
+    f.git(&["add", "."]);
+    let p = f.patch(&["diff", "--cached"]);
+    f.select(&p, &[p.changes().nth(1).unwrap()], Apply::Unstage);
+    assert_eq!(f.git(&["show", ":new"]), "a\nc");
+}
+#[test]
+fn graph_tracks_both_parents_and_keeps_color() {
+    let mut graph = Graph::default();
+    let a = graph.push("a", &["b".into(), "c".into()]);
+    assert_eq!(a.edges.len(), 2);
+    assert_eq!(a.width, 2);
+    let b = graph.push("b", &["d".into()]);
+    let c = graph.push("c", &["d".into()]);
+    assert_eq!(a.color, b.color);
+    assert_ne!(b.color, c.color);
+    assert_eq!(c.column, 1);
+    assert!(c.edges.iter().any(|e| e.from == 1 && e.to == 0 && !e.upper));
+    assert_eq!(graph.push("d", &[]).width, 1);
+}
+#[test]
+fn settings_roundtrip_preserves_duplicate_names() {
+    let f = Fixture::new();
+    let mut c = Config::default();
+    let file = f.0.join("config.json");
+    c.opened("/tmp/foo/common".as_ref());
+    c.opened("/tmp/bar/common".as_ref());
+    c.opened("/tmp/foo/common".as_ref());
+    c.write(&file).unwrap();
+    let again = Config::read(&file).unwrap();
+    assert_eq!(again.bookmarks.len(), 2);
+    assert_eq!(again.open, c.open);
+    assert_eq!(again.recent, c.recent);
+}
+
+#[test]
+fn snapshot_and_log_handle_unusual_names_and_empty_repos() {
+    use gitaa::vcs::repo::*;
+    let fixture = Fixture::new();
+    let f = &fixture;
+    let repo = Repository::discover(&f.0).unwrap();
+    let r = f.runner();
+    let initial = snapshot(&r, &repo).unwrap();
+    assert_eq!(initial.head, "");
+    assert_eq!(initial.branch, "main");
+    assert!(history(&r, &repo, &Query::default(), 0, 50).unwrap().is_empty());
+    let name = "  中文\n--all.txt";
+    fs::write(f.0.join(name), "hi\n").unwrap();
+    let s = snapshot(&r, &repo).unwrap();
+    assert_eq!(s.files[0].path, PathBuf::from(name));
+    let new_file = diff(&r, &repo, &s.files[0], &Source::Work).unwrap();
+    assert_eq!(new_file.changes().count(), 1);
+    r.execute(stage(&repo, &s.files, true, true).unwrap()).unwrap();
+    f.git(&["commit", "-qm", "初次提交"]);
+    let commits = history(&r, &repo, &Query::default(), 0, 50).unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].description, "初次提交");
+    let d = detail(&r, &repo, &commits[0], None).unwrap();
+    assert_eq!(d.files[0].path, PathBuf::from(name));
+    let p = diff(&r, &repo, &d.files[0], &Source::Revision { base: d.base, oid: d.oid }).unwrap();
+    assert_eq!(p.changes().count(), 1);
+    f.git(&["mv", name, "a.txt"]);
+    let s = snapshot(&r, &repo).unwrap();
+    assert_eq!(s.files[0].index, 'R');
+    assert_eq!(s.files[0].previous, Some(PathBuf::from(name)));
+    assert_eq!(s.files[0].path, PathBuf::from("a.txt"));
+    r.execute(stage(&repo, &s.files, false, false).unwrap()).unwrap();
+    assert!(f.git(&["diff", "--cached", "--name-only"]).is_empty());
+}
+#[test]
+fn duplicate_subjects_pagination_diff_and_search() {
+    use gitaa::vcs::repo::*;
+    let f = Fixture::new();
+    let repo = Repository::discover(&f.0).unwrap();
+    let r = f.runner();
+    for i in 0..5 {
+        fs::write(f.0.join("alpha"), format!("{i}\n")).unwrap();
+        f.git(&["add", "."]);
+        f.git(&["commit", "-qm", "same"]);
+    }
+    let query = Query::default();
+    let a = history(&r, &repo, &query, 0, 3).unwrap();
+    let b = history(&r, &repo, &query, 3, 3).unwrap();
+    assert_eq!((a.len(), b.len()), (3, 2));
+    assert_eq!(a[2].parents[0], b[0].oid);
+    let d = detail(&r, &repo, &a[0], Some(&b[1].oid)).unwrap();
+    let p = diff(&r, &repo, &d.files[0], &Source::Revision { base: d.base, oid: d.oid }).unwrap();
+    assert!(String::from_utf8_lossy(&p.raw).contains("-0\n+4"));
+    for (field, s) in [(0, "same"), (1, "Test"), (2, "alpha")] {
+        let query = Query { field, search: s.into(), ..Query::default() };
+        assert_eq!(history(&r, &repo, &query, 0, 20).unwrap().len(), 5);
+    }
+}
+
+#[test]
+fn push_track_fetch_pull_in_disposable_bare_repo() {
+    use gitaa::vcs::commands::*;
+    use gitaa::vcs::repo::{Repository, snapshot};
+    let f = Fixture::new();
+    let bare = Fixture::new();
+    let other = Fixture::new();
+    bare.git(&["config", "core.bare", "true"]);
+    let remote = bare.0.join(".git");
+    let url = remote.to_str().unwrap();
+    for d in [&f, &other] {
+        d.git(&["remote", "add", "origin", url]);
+    }
+    fs::write(f.0.join("shared"), "one").unwrap();
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "first"]);
+    let mapping = PushBranch { from: "main".into(), to: "main".into(), track: true };
+    for j in push("origin", std::slice::from_ref(&mapping), false, Force::Off).unwrap() {
+        f.run(j);
+    }
+    assert_eq!(f.git(&["rev-parse", "@{upstream}"]), f.git(&["rev-parse", "HEAD"]));
+    other.run(fetch_or_pull("origin", None, true, 0, false).unwrap());
+    other.git(&["checkout", "-B", "main", "origin/main"]);
+    other.run(git_branch("topic/中文", "HEAD", true, false).unwrap());
+    fs::write(other.0.join("shared"), "two").unwrap();
+    other.git(&["commit", "-qam", "second"]);
+    other.git(&["switch", "main"]);
+    other.git(&["merge", "--ff-only", "topic/中文"]);
+    other.git(&["push", "origin", "main"]);
+    f.run(fetch_or_pull("origin", Some(("main", 3, false)), false, 0, false).unwrap());
+    assert_eq!(fs::read_to_string(f.0.join("shared")).unwrap(), "two");
+    let state = snapshot(&f.runner(), &Repository::discover(&f.0).unwrap()).unwrap();
+    assert_eq!(state.ahead, 0);
+    assert_eq!(state.behind, 0);
+    assert_eq!(state.remote(), "origin");
+    assert_eq!(state.upstream, "origin/main");
+    assert!(push("origin", &[mapping.clone(), mapping], false, Force::Off).is_err());
+    assert!(branch_name("-D").is_err());
+    assert!(branch_name("refs:delete").is_err());
+}
+#[test]
+fn stash_only_selected_paths_and_conflict_recovery() {
+    use gitaa::vcs::{commands::stash, repo::*};
+    let f = Fixture::new();
+    for name in ["a", "b"] {
+        fs::write(f.0.join(name), "base\n").unwrap()
+    }
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "initial"]);
+    for name in ["a", "b"] {
+        fs::write(f.0.join(name), "modified\n").unwrap()
+    }
+    f.run(
+        stash("only a", 2, false, &[File { path: PathBuf::from("a"), ..Default::default() }]).unwrap(),
+    );
+    assert_eq!(f.git(&["diff", "--name-only"]), "b");
+    f.git(&["stash", "pop"]);
+    f.git(&["switch", "-c", "topic"]);
+    f.git(&["commit", "-qam", "changes on topic"]);
+    f.git(&["switch", "main"]);
+    fs::write(f.0.join("a"), "conflict\n").unwrap();
+    f.git(&["commit", "-qam", "changes on main"]);
+    assert!(f.runner().execute(Job::git(["merge", "--no-edit", "topic"])).is_err());
+    let repo = Repository::discover(&f.0).unwrap();
+    let state = snapshot(&f.runner(), &repo).unwrap();
+    assert_eq!(state.operation, "merge");
+    assert!(state.files.iter().any(|v| v.conflict && v.path == std::path::Path::new("a")));
+    f.git(&["merge", "--abort"]);
+    assert!(snapshot(&f.runner(), &repo).unwrap().files.is_empty());
+}
+#[test]
+fn cancel_stops_child_and_output_is_bounded() {
+    use std::time::{Duration, Instant};
+    let f = Fixture::new();
+    let r = f.runner();
+    let cancel = r.cancel.clone();
+    let data = r.execute(Job::new("/usr/bin/printf", ["abcdef"]).with_limit(3)).unwrap();
+    assert!(data.truncated);
+    assert_eq!(data.stdout, b"abc");
+    let start = Instant::now();
+    let thread = std::thread::spawn(move || r.execute(Job::new("/bin/sleep", ["30"])));
+    std::thread::sleep(Duration::from_millis(80));
+    cancel.stop();
+    assert_eq!(thread.join().unwrap().unwrap_err(), "已取消");
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+#[test]
+fn hg_changes_commit_history_and_diff() {
+    use gitaa::vcs::repo::*;
+    let Some(hg) = std::env::var_os("GITAA_TEST_HG") else { return };
+    let f = Fixture::new();
+    let hg_root = f.0.join("hg-work");
+    fs::create_dir(&hg_root).unwrap();
+    let mut config = Config::default();
+    config.paths.insert("hg".into(), hg.to_string_lossy().into());
+    let r = Runner::new(&hg_root, config);
+    let run = |args: &[&str]| r.text(Job::hg(args).env("HGRCPATH", "/dev/null")).unwrap();
+    run(&["init"]);
+    fs::write(hg_root.join("hello"), "world\n").unwrap();
+    run(&["add", "hello"]);
+    run(&["commit", "-u", "Gitaa Test", "-m", "first"]);
+    fs::write(hg_root.join("hello"), "world\nagain\n").unwrap();
+    let repo = Repository::discover(&hg_root).unwrap();
+    assert_eq!(repo.kind, Kind::Hg);
+    let s = snapshot(&r, &repo).unwrap();
+    assert_eq!(s.branch, "default");
+    assert_eq!(s.files.len(), 1);
+    let log = history(&r, &repo, &Query::default(), 0, 50).unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(detail(&r, &repo, &log[0], None).unwrap().files.len(), 1);
+    assert_eq!(diff(&r, &repo, &s.files[0], &Source::Work).unwrap().changes().count(), 1);
+}
+
+#[test]
+fn stash_include_untracked_uses_literal_file_names_and_cleans_the_worktree() {
+    use gitaa::vcs::{commands::stash, repo::*};
+    let f = Fixture::new();
+    let repo = Repository::discover(&f.0).unwrap();
+    f.git(&["commit", "--allow-empty", "-qm", "base"]);
+    for path in ["[a]", "a", ":(glob)*"] {
+        fs::write(f.0.join(path), path).unwrap()
+    }
+    let before = snapshot(&f.runner(), &repo).unwrap();
+    let selected = before.files.iter().find(|f| f.path.to_str() == Some("[a]")).unwrap();
+    f.run(stash("only one", 2, true, std::slice::from_ref(selected)).unwrap());
+    assert!(!f.0.join("[a]").exists());
+    assert!(f.0.join("a").exists() && f.0.join(":(glob)*").exists());
+    f.run(stash("others", 0, true, &[]).unwrap());
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+    f.git(&["stash", "pop", "--quiet"]);
+    f.git(&["stash", "pop", "--quiet"]);
+    for path in ["[a]", "a", ":(glob)*"] {
+        assert_eq!(fs::read_to_string(f.0.join(path)).unwrap(), path)
+    }
+}
+
+#[test]
+fn commit_preflight_detects_replaced_index_blobs() {
+    use gitaa::vcs::repo::*;
+    let f = Fixture::new();
+    let repo = Repository::discover(&f.0).unwrap();
+    let p = f.0.join("a");
+    fs::write(&p, "first").unwrap();
+    f.git(&["add", "a"]);
+    let before = snapshot(&f.runner(), &repo).unwrap();
+    fs::write(&p, "second").unwrap();
+    f.git(&["add", "a"]);
+    let after = snapshot(&f.runner(), &repo).unwrap();
+    assert!(before.verify_commit(&before, false).is_ok());
+    assert_eq!(before.files, after.files);
+    assert!(before.verify_commit(&after, false).is_err());
+    fs::write(f.0.join("new"), "pending").unwrap();
+    let more = snapshot(&f.runner(), &repo).unwrap();
+    assert!(after.verify_commit(&more, true).is_err());
+    assert!(after.verify_commit(&more, false).is_ok());
+}
+
+#[test]
+fn cancel_inherited_pipe_after_parent_exited() {
+    use std::time::{Duration, Instant};
+    let f = Fixture::new();
+    let r = f.runner();
+    let cancel = r.cancel.clone();
+    let start = Instant::now();
+    let thread =
+        std::thread::spawn(move || r.execute(Job::new("/bin/sh", ["-c", "sleep 10 & exit 0"])));
+    std::thread::sleep(Duration::from_millis(150));
+    cancel.stop();
+    assert_eq!(thread.join().unwrap().unwrap_err(), "已取消");
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn stream_exports_empty_and_large_files_and_keep_destination_on_failure() {
+    let f = Fixture::new();
+    let r = f.runner();
+    let dest = f.0.join("export");
+    fs::write(&dest, "preserve").unwrap();
+    assert!(r.export(Job::git(["cat-file", "blob", "HEAD:missing"]), &dest, true).is_err());
+    assert!(r.export(Job::new("/usr/bin/printf", [""]), &dest, false).is_err());
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "preserve");
+    assert_eq!(r.export(Job::new("/usr/bin/printf", [""]), &dest, true).unwrap(), 0);
+    let path = f.0.join("large");
+    fs::File::create(&path).unwrap().set_len(67 * 1024 * 1024 + 1).unwrap();
+    assert_eq!(
+        r.export(Job::new("/bin/cat", [path]).with_limit(2), &dest, false).unwrap(),
+        67 * 1024 * 1024 + 1
+    );
+    let link = f.0.join("link");
+    std::os::unix::fs::symlink(&dest, &link).unwrap();
+    assert!(r.export(Job::new("/usr/bin/printf", ["changed"]), &link, false).is_err());
+    assert_eq!(fs::metadata(dest).unwrap().len(), 67 * 1024 * 1024 + 1);
+    assert!(
+        !fs::read_dir(f.0.as_path()).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".gitaa-export-"))
+    );
+}
+
+#[test]
+fn large_diff_and_binary_are_preview_only() {
+    use gitaa::vcs::repo::*;
+    let f = Fixture::new();
+    let r = f.runner();
+    let repo = Repository::discover(&f.0).unwrap();
+    fs::write(f.0.join("big.txt"), "line\n".repeat(155000)).unwrap();
+    fs::write(f.0.join("long.txt"), "x".repeat(13 * 1024 * 1024)).unwrap();
+    fs::write(f.0.join("binary.dat"), [0, 1, 2, 3, 4, 5]).unwrap();
+    let snap = snapshot(&r, &repo).unwrap();
+    assert_eq!(snap.files.len(), 3);
+    for file in &snap.files {
+        let patch = diff(&r, &repo, file, &Source::Work).unwrap();
+        if file.name() == "binary.dat" {
+            assert!(patch.binary)
+        } else {
+            assert!(patch.truncated)
+        }
+        assert!(patch.select(&BTreeSet::from([4]), Apply::Stage).is_err());
+    }
+    r.execute(stage(&repo, &snap.files, true, true).unwrap()).unwrap();
+    assert_eq!(snapshot(&r, &repo).unwrap().count(true), 3);
+}
+
+#[test]
+fn authentication_failure_and_disconnected_http_leave_refs_intact() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        time::{Duration, Instant},
+    };
+    let f = Fixture::new();
+    f.git(&["commit", "--allow-empty", "-qm", "before"]);
+    let oid = f.git(&["rev-parse", "HEAD"]);
+    for auth in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("http://{addr}/test.git");
+        let handler = std::thread::spawn(move || {
+            let start = Instant::now();
+            let mut stream = loop {
+                if let Ok((stream, _)) = listener.accept() {
+                    break stream;
+                }
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut req = [0; 4096];
+            assert!(stream.read(&mut req).unwrap() > 0);
+            if auth {
+                stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"local test\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").unwrap();
+            }
+        });
+        let cmd = Job::git(["-c", "credential.helper=", "-c", "http.proxy=", "fetch", "--", &url])
+            .env("GIT_ALLOW_PROTOCOL", "http")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_ASKPASS", "/usr/bin/false")
+            .env("HOME", f.0.as_os_str())
+            .env("NO_PROXY", "127.0.0.1");
+        let error = f.runner().execute(cmd).unwrap_err();
+        handler.join().unwrap();
+        if auth {
+            assert!(error.contains("Username") || error.contains("Authentication"), "{error}")
+        } else {
+            assert!(
+                error.contains("Empty reply")
+                    || error.contains("reset")
+                    || error.contains("end of file"),
+                "{error}"
+            )
+        }
+        assert_eq!(oid, f.git(&["rev-parse", "HEAD"]));
+        assert_eq!(f.git(&["show-ref"]).lines().count(), 1);
+    }
+}
+
+#[test]
+fn never_drop_a_different_stash_if_its_index_changed() {
+    use gitaa::vcs::repo::*;
+    let f = Fixture::new();
+    let path = f.0.join("a");
+    let repo = Repository::discover(&f.0).unwrap();
+    fs::write(&path, "original").unwrap();
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "init"]);
+    fs::write(&path, "one").unwrap();
+    f.git(&["stash", "push", "-m", "a"]);
+    let first = f.git(&["rev-parse", "stash"]);
+    fs::write(&path, "two").unwrap();
+    f.git(&["stash", "push", "-m", "b"]);
+    let second = f.git(&["rev-parse", "stash"]);
+    assert!(checked_stash(&f.runner(), &repo, "stash@{0}", &first, "drop").is_err());
+    assert_eq!(f.git(&["rev-parse", "stash"]), second);
+    assert_eq!(f.git(&["rev-parse", "stash@{1}"]), first);
+    checked_stash(&f.runner(), &repo, "stash@{1}", &first, "drop").unwrap();
+    assert_eq!(f.git(&["rev-parse", "stash"]), second);
+    assert_eq!(f.git(&["stash", "list"]).lines().count(), 1);
+}
+
+#[test]
+fn settings_and_ignore_files_cannot_redirect_writes() {
+    use gitaa::config::append_local;
+    use std::{
+        os::unix::fs::{PermissionsExt, symlink},
+        path::Path,
+    };
+    let f = Fixture::new();
+    let base = &f.0;
+    let keep = base.join("keep");
+    std::fs::write(&keep, "private").unwrap();
+    symlink(&keep, base.join(".gitignore")).unwrap();
+    assert!(append_local(base, Path::new(".gitignore"), "other").is_err());
+    std::fs::hard_link(&keep, base.join(".hgignore")).unwrap();
+    assert!(append_local(base, Path::new(".hgignore"), "other").is_err());
+    symlink(base, base.join("alias")).unwrap();
+    assert!(append_local(base, Path::new("alias/keep"), "other").is_err());
+    let settings = base.join("settings.json");
+    let previous = settings.with_extension(format!("{}.tmp", std::process::id()));
+    symlink(&keep, previous).unwrap();
+    Config::default().write(&settings).unwrap();
+    assert_eq!(std::fs::metadata(settings).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::read_to_string(keep).unwrap(), "private");
+}
+
+#[test]
+fn selected_preview_respects_index_revision_delete_and_cleanup() {
+    use gitaa::vcs::{
+        content::PreviewFile,
+        repo::{File, Source},
+    };
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let name = "带空格 文档.md";
+    let path = f.0.join(name);
+    fs::write(&path, "history").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "initial"]);
+    let oid = f.git(&["rev-parse", "HEAD"]);
+    fs::write(&path, "index").unwrap();
+    f.git(&["add", "-A"]);
+    fs::write(&path, "work").unwrap();
+    let mut file = File { path: name.into(), index: 'M', work: 'M', ..Default::default() };
+    let r = f.runner();
+    let version =
+        PreviewFile::new(&r, true, &file, &Source::Revision { oid: oid.clone(), base: String::new() })
+            .unwrap();
+    let index = PreviewFile::new(&r, true, &file, &Source::Index).unwrap();
+    assert_eq!(fs::read_to_string(version.path()).unwrap(), "history");
+    assert_eq!(fs::read_to_string(index.path()).unwrap(), "index");
+    assert_eq!(fs::metadata(version.path()).unwrap().permissions().mode() & 0o777, 0o400);
+    assert_eq!(fs::read_to_string(path).unwrap(), "work");
+    let temp = version.path().to_owned();
+    drop(version);
+    assert!(!temp.parent().unwrap().exists());
+    f.git(&["rm", "-fq", name]);
+    f.git(&["commit", "-qm", "delete"]);
+    file.index = 'D';
+    file.work = '.';
+    let before = PreviewFile::new(
+        &r,
+        true,
+        &file,
+        &Source::Revision { oid: f.git(&["rev-parse", "HEAD"]), base: oid },
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(before.path()).unwrap(), "history");
+}
+
+#[test]
+fn crlf_partial_discard_and_literal_file_preserve_endings() {
+    use gitaa::vcs::repo::*;
+    let f = Fixture::new();
+    let r = f.runner();
+    let repo = Repository::discover(&f.0).unwrap();
+    for convert in ["false", "true"] {
+        f.git(&["config", "core.autocrlf", convert]);
+        let name = format!(":literal {convert}[1].txt");
+        let path = f.0.join(&name);
+        fs::write(&path, b"one\r\ntwo\r\nlast\r\n").unwrap();
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-qm", "initial"]);
+        fs::write(&path, b"one\r\nnew\r\nlater\r\ntwo\r\nlast\r\n").unwrap();
+        let file = snapshot(&r, &repo).unwrap().files.remove(0);
+        let patch = diff(&r, &repo, &file, &Source::Work).unwrap();
+        f.select(&patch, &[patch.changes().next().unwrap()], Apply::Discard);
+        assert_eq!(fs::read(&path).unwrap(), b"one\r\nlater\r\ntwo\r\nlast\r\n", "autocrlf {convert}");
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-qm", "extra"]);
+    }
+}
+#[test]
+fn partial_unstage_keeps_rename_and_only_reverts_the_requested_line() {
+    use gitaa::vcs::repo::*;
+    let f = Fixture::new();
+    let r = f.runner();
+    let repo = Repository::discover(&f.0).unwrap();
+    fs::write(f.0.join("a"), "one\ntwo\nthree\nfour\nfive\nsix\n").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "initial"]);
+    let name = "目录 b.txt";
+    f.git(&["mv", "a", name]);
+    let after = "one\nadded\ntwo\nthree\nfour\nfive\nextra\nsix\n";
+    fs::write(f.0.join(name), after).unwrap();
+    f.git(&["add", "-A"]);
+    let mut snap = snapshot(&r, &repo).unwrap();
+    let file = snap.files.remove(0);
+    assert_eq!(file.index, 'R');
+    let patch = diff(&r, &repo, &file, &Source::Index).unwrap();
+    f.select(&patch, &[patch.changes().next().unwrap()], Apply::Unstage);
+    assert_eq!(f.git(&["show", &format!(":{name}")]), "one\ntwo\nthree\nfour\nfive\nextra\nsix");
+    assert_eq!(f.git(&["-c", "core.quotepath=false", "ls-files"]), name);
+    assert_eq!(fs::read_to_string(f.0.join(name)).unwrap(), after);
+}
+#[test]
+fn partial_delete_and_new_file_with_zero_context() {
+    use gitaa::vcs::repo::*;
+    let f = Fixture::new();
+    let r = Runner::new(&f.0, Config { context: 0, ..Default::default() });
+    let repo = Repository::discover(&f.0).unwrap();
+    let path = f.0.join("gone");
+    fs::write(&path, "one\ntwo\nthree").unwrap();
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "base"]);
+    fs::remove_file(&path).unwrap();
+    fs::write(f.0.join("new"), "a\nb\nc").unwrap();
+    let snap = snapshot(&r, &repo).unwrap();
+    for file in &snap.files {
+        let p = diff(&r, &repo, file, &Source::Work).unwrap();
+        f.select(&p, &[p.changes().nth(1).unwrap()], Apply::Stage)
+    }
+    assert_eq!(f.git(&["show", ":gone"]), "one\nthree");
+    assert_eq!(f.git(&["show", ":new"]), "b");
+    assert!(!path.exists());
+    assert_eq!(fs::read_to_string(f.0.join("new")).unwrap(), "a\nb\nc");
+}
+
+#[test]
+fn file_names_remain_single_line_and_distinct() {
+    use gitaa::vcs::repo::{File, path_label};
+    use std::path::Path;
+    let f =
+        File {
+            path: "中文\t文件\n.md".into(), previous: Some("a\\t.md".into()), ..File::default()
+        };
+    assert_eq!(f.name(), r"a\\t.md → 中文\t文件\n.md");
+    assert_ne!(path_label(Path::new("a\t.md")), path_label(Path::new(r"a\t.md")));
+    assert_eq!(f.paths().last().unwrap().as_os_str(), "中文\t文件\n.md");
+}
+
+#[test]
+fn graph_keeps_neighboring_tracks_through_wide_merges() {
+    let mut graph = Graph::default();
+    let mut lanes = (0..96).map(|n| format!("a{n}")).collect::<Vec<_>>();
+    let top = graph.push("merge", &lanes);
+    assert_eq!(top.width, 96);
+    for n in 0..96 {
+        let edge = top.edges[n];
+        assert_eq!((edge.from, edge.to, edge.color, edge.upper), (0, n, n, false));
+    }
+    // Repeatedly replace an internal lane by two parents, one new and one
+    // shared. A second commit inserts two new parents and shifts later lanes.
+    for n in 0..48 {
+        let index = (n * 17 + 3) % (lanes.len() - 1);
+        let name = lanes[index].clone();
+        let replacement = format!("b{n}");
+        let row = graph.push(&name, &[replacement.clone(), lanes[index + 1].clone()]);
+        assert_eq!(row.column, index);
+        assert_eq!(
+            row.edges.iter().filter(|e| !e.upper && e.from == index).map(|e| e.to).collect::<Vec<_>>(),
+            [index, index + 1]
+        );
+        lanes[index] = replacement.clone();
+        let pair = [format!("c{n}"), format!("d{n}")];
+        let next = graph.push(&replacement, &pair);
+        assert_eq!((next.column, next.color), (index, row.color));
+        for e in next.edges.iter().filter(|e| !e.upper && e.from != index) {
+            assert_eq!(e.to, e.from + usize::from(e.from > index));
+            assert_eq!(e.color, next.edges[e.from].color)
+        }
+        lanes.splice(index..index + 1, pair);
+    }
+    while !lanes.is_empty() {
+        let i = lanes.len() / 2;
+        let row = graph.push(&lanes.remove(i), &[]);
+        assert_eq!((row.width, row.column), (lanes.len() + 1, i));
+        for e in row.edges.iter().filter(|e| !e.upper) {
+            assert_ne!(e.from, i);
+            assert_eq!(e.to, e.from - usize::from(e.from > i))
+        }
+    }
+    assert_eq!(graph.push("next", &[]).width, 1);
+}
+
+#[test]
+fn repository_identity_detects_metadata_and_worktree_replacement() {
+    use gitaa::config::RepositoryIdentity;
+    let f = Fixture::new();
+    f.git(&["commit", "-m", "empty", "--allow-empty"]);
+    let mut config = Config::default();
+    let bookmark = config.bookmark(&f.0);
+    bookmark.trusted = true;
+    bookmark.trusted_identity = Some(RepositoryIdentity::read(&f.0).unwrap());
+    let r = Runner::new(&f.0, config);
+    f.git(&["config", "user.name", "Other Name"]);
+    assert_eq!(r.text(Job::git(["config", "user.name"])).unwrap(), "Other Name");
+    f.git(&["worktree", "add", "-q", "-b", "linked", "linked"]);
+    let linked = f.0.join("linked");
+    let saved = RepositoryIdentity::read(&linked).unwrap();
+    fs::write(linked.join(".git"), "gitdir: ../.git\n").unwrap();
+    assert_ne!(RepositoryIdentity::read(&linked).unwrap(), saved);
+    fs::rename(f.0.join(".git"), f.0.join("old.git")).unwrap();
+    f.git(&["init", "-q"]);
+    let err = r.text(Job::git(["config", "user.name", "unintended"])).unwrap_err();
+    assert!(err.contains("仓库目录已更换"));
+    assert!(f.runner().text(Job::git(["config", "--local", "user.name"])).is_err());
+}
+
+#[test]
+fn network_settings_stay_local_and_reject_persisted_secrets() {
+    use gitaa::network::{Mode, Network};
+    let f = Fixture::new();
+    f.git(&["config", "--local", "http.proxy", "http://localhost:1"]);
+    let mut profile = Network {
+        mode: Mode::Manual,
+        proxy: "http://127.0.0.1:8080/".into(),
+        bypass: "*.example.test, localhost".into(),
+        ..Default::default()
+    };
+    profile.validate().unwrap();
+    assert_eq!(profile.proxy, "http://127.0.0.1:8080");
+    assert_eq!(profile.bypass, "example.test,localhost");
+    let read = |mode, program: &str, args: &[&str]| {
+        let cfg = Config { network: Network { mode, ..profile.clone() }, ..Default::default() };
+        Runner::new(&f.0, cfg).text(Job::new(program, args)).unwrap()
+    };
+    let query = &["config", "--get", "http.proxy"];
+    assert_eq!(read(Mode::Manual, "git", query), profile.proxy);
+    assert_eq!(read(Mode::Direct, "git", query), "");
+    assert_eq!(read(Mode::Inherit, "git", query), "http://localhost:1");
+    assert_eq!(f.git(&["config", "--local", "--get", "http.proxy"]), "http://localhost:1");
+    for value in [
+        "http://a:b@127.0.0.1/",
+        "http://127.0.0.1:0",
+        "http://u@localhost/",
+        "http://test/path",
+        "http://test?q=foo",
+        "file:///tmp/test",
+    ] {
+        profile.proxy = value.into();
+        assert!(profile.validate().is_err());
+    }
+}

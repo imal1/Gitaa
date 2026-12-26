@@ -1,0 +1,110 @@
+use super::{art::*, native::*, table::Table};
+use gitaa::config::Config;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub struct Layout {
+    pub rendered_diff: Option<std::rc::Rc<gitaa::vcs::patch::Patch>>,
+    pub fields: HashMap<String, Obj>,
+    pub tables: HashMap<String, Table>,
+    pub splits: Vec<(String, Obj, bool)>,
+}
+pub fn bounds(key: &str, total: f64) -> (f64, f64) {
+    let (min, remain, cap): (f64, f64, f64) = match key {
+        "sidebar" => (155., 601., 425.),
+        "diff" => (294., 270., f64::MAX),
+        "stage" => (65., 65., f64::MAX),
+        "log" => (135., 213., f64::MAX),
+        "details" => (57., 57., f64::MAX),
+        _ => (75., 75., f64::MAX),
+    };
+    let lo = min.min(total * 0.5);
+    (lo, (total - remain).min(cap).max(lo))
+}
+pub fn split_limits(view: &objc2::runtime::AnyObject) -> (f64, f64) {
+    let frame: Rect = send!(view, bounds);
+    let vertical: bool = send!(view, isVertical);
+    bounds(&identifier(view), if vertical { frame.size.width } else { frame.size.height })
+}
+impl Layout {
+    pub fn keep(&mut self, name: &str, obj: Obj) {
+        self.fields.insert(name.into(), obj);
+    }
+    pub fn table(&mut self, key: &str, t: Table) {
+        self.tables.insert(key.into(), t);
+    }
+    pub fn get(&self, s: &str) -> Option<&Obj> {
+        self.fields.get(s)
+    }
+    pub fn val(&self, s: &str) -> String {
+        self.get(s).map(Native::value).unwrap_or_default()
+    }
+    pub fn selected(&self, s: &str) -> Vec<usize> {
+        self.tables.get(s).map(Table::selected).unwrap_or_default()
+    }
+    pub fn choice(&self, s: &str) -> usize {
+        self.get(s).map_or(0, Native::picked)
+    }
+    pub fn checked(&self, s: &str) -> bool {
+        self.get(s).is_some_and(|c| c.on())
+    }
+    pub fn save(&self, cfg: &mut Config) {
+        for (key, split, vertical) in &self.splits {
+            let views: Obj = send!(split, subviews);
+            let count: usize = send!(views, count);
+            if count < 2 {
+                continue;
+            }
+            let v: Obj = send!(views,objectAtIndex:0usize);
+            let fraction =
+                if *vertical { v.w() / split.w().max(1.) } else { v.h() / split.h().max(1.) };
+            if fraction.is_finite() && (0.01..0.99).contains(&fraction) {
+                cfg.splits.insert(key.clone(), fraction);
+            }
+        }
+    }
+    pub fn split(
+        &mut self,
+        parent: &Obj,
+        r: Rect,
+        key: &str,
+        vertical: bool,
+        ratio: f64,
+        bg: u32,
+    ) -> (Obj, Obj) {
+        let split = new_view!(NSSplitView, r);
+        set!(split,setVertical:vertical);
+        set!(split,setDividerStyle:2isize);
+        let w = r.size.width;
+        let h = r.size.height;
+        let total = if vertical { w } else { h };
+        let (lo, hi) = bounds(key, total);
+        let pos = (total * ratio).round().clamp(lo, hi);
+        split.set_id(key);
+        let label = match key {
+            "sidebar" => "侧边栏宽度",
+            "diff" => "文件列表与差异",
+            "stage" => "暂存与未暂存文件",
+            "log" => "历史与提交详情",
+            "details" => "提交说明与文件",
+            _ => key,
+        };
+        set!(split,setAccessibilityLabel:&*ns(label));
+        set!(split,setDelegate:&*super::target());
+        let first = if vertical { rect(0., 0., pos, h) } else { rect(0., 0., w, pos) };
+        let second = if vertical {
+            rect(pos + 1., 0., w - pos - 1., h)
+        } else {
+            rect(0., pos + 1., w, h - pos - 1.)
+        };
+        let a = panel(first, bg);
+        let b = panel(second, bg);
+        split.add(&a);
+        split.add(&b);
+        parent.add(&split);
+        split.resize(FILL);
+        set!(split,setPosition:pos,ofDividerAtIndex:0isize);
+        self.splits.push((key.into(), split, vertical));
+        (a, b)
+    }
+}
