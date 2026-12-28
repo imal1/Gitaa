@@ -90,7 +90,7 @@ impl Picker {
         let tags = self.show_tags;
         let columns = super::history_header::Columns::new(
             list.iter().map(|r| r.graph.width).max().unwrap_or(1),
-            Some(if self.checkout { 81. } else { 72. }),
+            Some(if self.checkout { 96. } else { 84. }),
         );
         self.log.load(
             list.len(),
@@ -100,7 +100,7 @@ impl Picker {
                 if on {
                     fill(r, p.select)
                 }
-                draw_log_row(&list[i], r, on, p, columns, (&head, ""), tags);
+                draw_log_row(&list[i], r, on, p, columns, (&head, "", "", &[]), tags);
             },
         );
         let id =
@@ -166,21 +166,20 @@ impl Picker {
         );
         let labels = entries.clone();
         let p = self.p;
-        let subtle = self.checkout && !p.dark;
         self.files.load(
             entries.len(),
             None,
             move |i| labels[i].1.clone(),
             move |i, r, on| {
                 if on {
-                    fill(r, if subtle { 0xbfcddb } else { p.select })
+                    fill(r, p.select)
                 }
-                file_badge(6., (r.size.height - 14.) / 2., entries[i].0);
+                file_badge(6., (r.size.height - 17.) / 2., entries[i].0, p);
                 print(
-                    rect(26., 0., r.size.width - 30., r.size.height),
+                    rect(28., 0., r.size.width - 32., r.size.height),
                     &entries[i].1,
-                    &font(11.5, false),
-                    if on && !subtle { p.selected_text } else { p.fg },
+                    &font(12., false),
+                    p.fg,
                     0,
                 );
             },
@@ -341,15 +340,12 @@ impl Picker {
 
 impl App {
     pub(super) fn merge_picker(&mut self, arg: &str, target: &str) -> Result<()> {
-        let mut p = self.pal;
-        if !p.dark {
-            p.bar = 0xf0f0f0;
-        }
+        let p = self.pal;
         let snapshot = &self.s.snapshot;
         let mut d = Dialog::wide(p, 874.);
         d.position_actions(rect(736., 506., 63., 22.), rect(803., 506., 63., 22.));
         let panel = d.container();
-        let bar = child(&panel, rect(8., 8., 858., 18.), if p.dark { p.line } else { 0xd4d4d4 }, 0);
+        let bar = child(&panel, rect(8., 8., 858., 20.), p.soft, 0);
         let heading = text(&bar, bar.bounds(), "选择要合并到当前分支的提交", 11.5, p.fg, true);
         set!(heading,setAlignment:1isize);
         let root = child(&panel, rect(0., 23., 874., 480.), p.bar, 0);
@@ -414,19 +410,22 @@ impl App {
         button(&root, rect(800., 6., 65., 24.), "跳转", "dialog.pickJump");
         let top = child(&root, rect(8., 32., 858., 164.), p.paper, 0);
         for (x, width, name) in [
-            (0., 72., "图谱"),
-            (72., 482., "提交说明"),
-            (554., 115., "日期"),
-            (669., 110., "作者"),
-            (779., 62., "提交"),
+            (0.0f64, 84.0f64, "图谱"),
+            (84., 403., "提交说明"),
+            (487., 128., "作者"),
+            (615., 128., "日期"),
+            (743., 96., "提交 ID"),
         ] {
-            let v = text(&top, rect(x, 2., width, 18.), name, 11.5, p.muted, false);
-            set!(v,setAlignment:1isize);
-            line(&top, x, 0., 1., 17., p.line, 0);
+            let v =
+                text(&top, rect(x + 8., 2., (width - 10.).max(10.), 18.), name, 11.5, p.muted, false);
+            set!(v,setAlignment:0isize);
+            if x > 0. {
+                line(&top, x, 3., 1., 14., p.line, 0);
+            }
         }
-        line(&top, 0., 17., 858., 1., p.line, 0);
+        line(&top, 0., 21., 858., 1., p.line, 0);
         let log =
-            Table::new(&top, rect(0., 18., 858., 146.), "dialog.pickLog", 18., p.paper, false, false);
+            Table::new(&top, rect(0., 22., 858., 142.), "dialog.pickLog", 26., p.paper, false, false);
         set!(log.scroll,setScrollerStyle:0isize);
         set!(log.scroll,setHasHorizontalScroller:false);
         set!(log.scroll,setAutohidesScrollers:false);
@@ -653,15 +652,12 @@ impl App {
         defaults: Vec<Option<String>>,
     ) -> Result<Option<(Dialog, bool)>> {
         let snapshot = &self.s.snapshot;
-        let mut p = self.pal;
-        if !p.dark {
-            p.bar = 0xf0f0f0;
-        }
+        let p = self.pal;
         let mut d = Dialog::wide(p, 982.);
         d.position_actions(rect(826., 498., 70., 22.), rect(900., 498., 70., 22.));
         d.cursor(488.);
         let panel = d.container();
-        let bar = child(&panel, rect(9., 9., 964., 20.), if p.dark { p.line } else { 0xd4d4d4 }, 0);
+        let bar = child(&panel, rect(9., 9., 964., 20.), p.soft, 0);
         let title = text(&bar, rect(0., 1., 964., 19.), "检出", 12., p.fg, true);
         set!(title,setAlignment:1isize);
         let tabs = new_view!(NSSegmentedControl, rect(329., 32., 325., 42.));
@@ -683,7 +679,7 @@ impl App {
         set!(tabs,setSelectedSegment:0isize);
         tabs.action("dialog.checkoutMode");
         panel.add(&tabs);
-        let border = if p.dark { p.line } else { 0xacacac };
+        let border = p.line;
         line(&panel, 9., 72., 964., 1., border, 0);
         line(&panel, 9., 73., 1., 449., border, 0);
         line(&panel, 972., 73., 1., 449., border, 0);
@@ -754,19 +750,22 @@ impl App {
         button(&panel, rect(899., 77., 71., 23.), "跳转", "dialog.pickJump");
         let top = child(&panel, rect(12., 102., 960., 182.), p.paper, 0);
         for (x, width, name) in [
-            (0., 81., "图谱"),
-            (81., 577., "提交说明"),
-            (658., 115., "日期"),
-            (773., 110., "作者"),
-            (883., 60., "提交"),
+            (0.0f64, 96.0f64, "图谱"),
+            (96., 493., "提交说明"),
+            (589., 128., "作者"),
+            (717., 128., "日期"),
+            (845., 96., "提交 ID"),
         ] {
-            let heading = text(&top, rect(x, 2., width, 18.), name, 11.5, p.muted, false);
-            set!(heading,setAlignment:1isize);
-            line(&top, x, 0., 1., 19., p.line, 0);
+            let heading =
+                text(&top, rect(x + 8., 2., (width - 10.).max(10.), 18.), name, 11.5, p.muted, false);
+            set!(heading,setAlignment:0isize);
+            if x > 0. {
+                line(&top, x, 3., 1., 15., p.line, 0);
+            }
         }
-        line(&top, 0., 19., 960., 1., p.line, 0);
+        line(&top, 0., 22., 960., 1., p.line, 0);
         let log =
-            Table::new(&top, rect(0., 20., 960., 162.), "dialog.pickLog", 19., p.paper, false, false);
+            Table::new(&top, rect(0., 23., 960., 159.), "dialog.pickLog", 26., p.paper, false, false);
         set!(log.scroll,setScrollerStyle:0isize);
         set!(log.scroll,setHasHorizontalScroller:false);
         set!(log.scroll,setAutohidesScrollers:false);

@@ -11,16 +11,19 @@ impl App {
     pub fn workspace(&mut self, parent: &Obj) {
         let p = self.pal;
         let main = if self.cfg.splits.contains_key("hide-sidebar") {
-            parent.clone()
+            child(parent, parent.bounds(), p.paper, FILL)
         } else {
-            let ratio = self.fraction("sidebar", 212. / 1264.);
-            let (left, right) =
-                self.layout.split(parent, parent.bounds(), "sidebar", true, ratio, p.bar);
+            let ratio = self.fraction("sidebar", 224. / 1368.);
+            let (left, right) = self.layout.split_glass(parent, parent.bounds(), "sidebar", ratio, p);
             self.sidebar(&left);
             right
         };
+        if self.s.full_diff {
+            self.diff_view(&main);
+            return;
+        }
         if self.page.history() {
-            let ratio = self.fraction("log", 391. / 758.);
+            let ratio = self.fraction("log", 0.54);
             let (top, bottom) = self.layout.split(&main, main.bounds(), "log", false, ratio, p.paper);
             self.log_view(&top);
             if self.s.work_row { self.work_files(&bottom, false) } else { self.revision_files(&bottom) }
@@ -36,6 +39,7 @@ impl App {
         let mut rows: Vec<Nav> = vec![];
         let mut tree = Tree::default();
         let snap = &self.s.snapshot;
+        let changed = snap.files.iter().filter(|f| f.work != '!').count();
         let mut insert = |parent: Option<usize>,
                           title: &str,
                           glyph: &str,
@@ -54,14 +58,20 @@ impl App {
             });
             index
         };
-        let space = insert(None, "工作区", "desktopcomputer", "", true, false, String::new());
-        for (label, action, page) in [
-            ("文件状态", "status", Page::Status),
-            ("历史记录", "history", Page::History),
-            ("搜索", "search", Page::Search),
+        let space = insert(None, "工作区", "", "", true, false, String::new());
+        for (label, glyph, action, page, badge) in [
+            (
+                "文件状态",
+                "doc.on.doc",
+                "status",
+                Page::Status,
+                if changed > 0 { changed.to_string() } else { String::new() },
+            ),
+            ("历史记录", "clock.arrow.circlepath", "history", Page::History, String::new()),
+            ("搜索", "magnifyingglass", "search", Page::Search, String::new()),
         ] {
             if page != Page::Status || self.enabled("status") {
-                insert(Some(space), label, "", action, false, self.page == page, String::new());
+                insert(Some(space), label, glyph, action, false, self.page == page, badge);
             }
         }
         let filter = self.s.nav_filter.to_lowercase();
@@ -71,9 +81,9 @@ impl App {
             (RefKind::Bookmark, "书签", "bookmark"),
             (RefKind::Tag, "标签", "tag"),
             (RefKind::Remote, "远程仓库", "cloud"),
-            (RefKind::Stash, "贮藏", "tray.full"),
-            (RefKind::Shelve, "搁置", "tray.full"),
-            (RefKind::Module, "子模块", "square.stack.3d.up"),
+            (RefKind::Stash, "贮藏", "tray"),
+            (RefKind::Shelve, "搁置", "tray"),
+            (RefKind::Module, "子模块", "shippingbox"),
             (RefKind::Subtree, "子树", "list.bullet.indent"),
         ] {
             let exists = snap.refs.iter().any(|r| r.kind == kind);
@@ -88,7 +98,7 @@ impl App {
             if kind == RefKind::Stash && (!self.git() || self.repo.as_ref().is_some_and(|r| r.bare)) {
                 continue;
             }
-            let group = insert(None, title, glyph, "", true, false, String::new());
+            let group = insert(None, title, "", "", true, false, String::new());
             if kind == RefKind::Remote {
                 for (i, (remote, _)) in snap.remotes.iter().enumerate() {
                     let key = insert(
@@ -132,16 +142,17 @@ impl App {
                 let mut badge = String::new();
                 if current {
                     if snap.ahead > 0 {
-                        badge.push_str(&format!("{}↑", snap.ahead));
+                        badge.push_str(&format!("{}↑ ", snap.ahead));
                     }
                     if snap.behind > 0 {
-                        badge.push_str(&format!("{}↓", snap.behind));
+                        badge.push_str(&format!("{}↓ ", snap.behind));
                     }
+                    badge.push('✓');
                 }
                 insert(
                     Some(parent),
                     &name,
-                    if current { "largecircle.fill.circle" } else { "circle" },
+                    glyph,
                     &format!("ref:{i}"),
                     false,
                     current || selected,
@@ -151,47 +162,32 @@ impl App {
         }
         let rows = Rc::new(rows);
         self.nav = rows.clone();
-        let mut top = 5.;
-        if !self.s.nav_filter.is_empty() {
-            let btn = button(
-                parent,
-                rect(7., 4., parent.w() - 14., 24.),
-                &format!("清除筛选 · {}", self.s.nav_filter),
-                "clearNav",
-            );
-            btn.resize(FLEX_W);
-            top = 31.;
-        }
-        let t = Table::new(
+        let search_h = 40.;
+        let t = Table::new_transparent(
             parent,
-            rect(10., top, parent.w() - 20., parent.h() - top),
+            rect(6., 6., (parent.w() - 12.).max(40.), (parent.h() - search_h - 6.).max(60.)),
             "nav",
-            25.,
-            p.bar,
+            29.,
             true,
             false,
         );
         t.scroll.resize(FILL);
-        let grey = if p.dark { 0x404754 } else { 0xd6d6d6 };
-        let working = self.page == Page::Status || self.s.work_row;
         let styles = rows
             .iter()
             .enumerate()
             .map(|(i, n)| {
-                let height = if i == 0 {
+                let workspace_item = matches!(n.action.as_str(), "history" | "status" | "search");
+                let height = if n.header {
+                    28.
+                } else if workspace_item {
                     32.
-                } else if i == 4 {
-                    42.
-                } else if n.header {
-                    35.5
                 } else {
-                    25.
+                    29.
                 };
-                let color = if n.active && matches!(n.action.as_str(), "history" | "status" | "search")
-                {
+                let color = if n.active && workspace_item {
+                    Some(p.accent)
+                } else if n.active && !workspace_item && self.s.query.branch == n.title {
                     Some(p.select)
-                } else if n.active && working {
-                    Some(grey)
                 } else {
                     None
                 };
@@ -207,64 +203,62 @@ impl App {
             move |i, r, on| {
                 let n = &rows[i];
                 let w = r.size.width;
-                let focus =
-                    on || (n.active && matches!(n.action.as_str(), "history" | "status" | "search"));
                 let h = r.size.height;
-                if focus {
-                    fill(r, p.select);
-                    if matches!(n.action.as_str(), "history" | "status" | "search") {
-                        fill(rect(w - 9., 0., 9., h), p.bar)
-                    }
-                } else if n.active && working {
-                    fill(r, grey);
+                let workspace_item = matches!(n.action.as_str(), "history" | "status" | "search");
+                let active_ws = n.active && workspace_item;
+                if on && !active_ws && !n.header {
+                    round(rect(2., 2., (w - 6.).max(0.), (h - 4.).max(0.)), 8., p.select);
                 }
-                let c = if focus {
-                    p.selected_text
+                let text_col = if active_ws {
+                    0xffffff
                 } else if n.header {
                     p.muted
                 } else {
                     p.fg
                 };
-                if i == 4 {
-                    fill(rect(0., 2., w - 7., 1.), p.line)
-                }
-                let mut x = 13.;
-                let dy = if i == 4 { 5. } else { 0. };
+                let current_branch = !workspace_item && n.badge.ends_with('✓');
+                let icon_col = if active_ws {
+                    0xffffff
+                } else if workspace_item || current_branch {
+                    p.blue
+                } else {
+                    p.muted
+                };
+                let mut x = if n.header { 6. } else { 8. };
                 if !n.glyph.is_empty() {
-                    let sz = if n.header {
-                        20.
-                    } else if n.glyph.contains("circle") {
-                        9.
-                    } else {
-                        13.
-                    };
-                    let left = if n.glyph.contains("circle") { 0. } else { 2. };
-                    symbol(
-                        &n.glyph,
-                        rect(left, dy + (h - sz) / 2., sz, sz),
-                        if focus { c } else { p.muted },
-                    );
-                    x = if n.header {
-                        27.
-                    } else if n.glyph.contains("circle") {
-                        14.
-                    } else {
-                        sz + 7.
-                    };
+                    let sz = if workspace_item { 16. } else { 14. };
+                    symbol(&n.glyph, rect(x, (h - sz) / 2., sz, sz), icon_col);
+                    x += sz + 8.;
                 }
-                let bw =
-                    if n.badge.is_empty() { 0. } else { 7. + (n.badge.chars().count() * 6) as f64 };
-                print(
-                    rect(x, dy, w - x - bw - 2., h),
-                    &n.title,
-                    &font(if n.header { 12.8 } else { 12. }, n.active && !focus),
-                    c,
-                    0,
-                );
+                let bw = if n.badge.is_empty() {
+                    0.
+                } else if workspace_item {
+                    (12. + n.badge.chars().count() as f64 * 6.5).max(20.)
+                } else {
+                    (8. + n.badge.chars().count() as f64 * 7.2).max(16.)
+                };
+                let title_font =
+                    if n.header { font(12., true) } else { font(13., active_ws || current_branch) };
+                print(rect(x, 0., (w - x - bw - 10.).max(0.), h), &n.title, &title_font, text_col, 0);
                 if bw > 0. {
-                    let tag = rect(w - bw - 2., 5., bw, 15.);
-                    round(tag, 4., 0x858a94);
-                    print(tag, &n.badge, &font(10., true), 0xffffff, 1);
+                    if workspace_item {
+                        let tag = rect(w - bw - 10., (h - 18.) / 2., bw, 18.);
+                        if active_ws {
+                            round_alpha(tag, 9., 0xffffff, 0.24);
+                            print(tag, &n.badge, &font(11., true), 0xffffff, 1);
+                        } else {
+                            round(tag, 9., p.soft);
+                            print(tag, &n.badge, &font(11., true), p.muted, 1);
+                        }
+                    } else {
+                        print(
+                            rect(w - bw - 10., 0., bw, h),
+                            &n.badge,
+                            &font(11.5, true),
+                            if current_branch { p.blue } else { p.muted },
+                            2,
+                        );
+                    }
                 }
             },
         );
@@ -365,14 +359,57 @@ impl App {
             menu
         });
         self.layout.table("nav", t);
+
+        // Bottom sidebar live reference filter (docs/design/workspace.js finder('navQ')).
+        let box_r = rect(10., parent.h() - 34., (parent.w() - 20.).max(60.), 26.);
+        let search_frame = canvas(
+            box_r,
+            Rc::new(move |r, _| {
+                round_alpha(r, 9., p.paper, if p.material == Material::Solid { 1.0 } else { 0.65 });
+                stroke_round(
+                    rect(0.5, 0.5, r.size.width - 1., r.size.height - 1.),
+                    9.,
+                    1.,
+                    p.line,
+                    1.0,
+                );
+                symbol("magnifyingglass", rect(8., (r.size.height - 13.) / 2., 13., 13.), p.muted);
+            }),
+        );
+        search_frame.resize(FLEX_W | BOTTOM);
+        parent.add(&search_frame);
+        let clear_w = if self.s.nav_filter.is_empty() { 0. } else { 22. };
+        let nav_field = input(
+            &search_frame,
+            rect(25., 3., (box_r.size.width - 31. - clear_w).max(30.), 20.),
+            &self.s.nav_filter,
+            "筛选分支、标签…",
+            "navFilter",
+            true,
+        );
+        set!(nav_field, setBordered: false);
+        set!(nav_field, setBezeled: false);
+        set!(nav_field, setDrawsBackground: false);
+        set!(nav_field, setTextColor: &*color(p.fg));
+        let cell: Obj = send!(nav_field, cell);
+        set!(cell, setSearchButtonCell: Option::<&objc2::runtime::AnyObject>::None);
+        nav_field.resize(FLEX_W);
+        self.layout.keep("navFilter", nav_field);
+        if !self.s.nav_filter.is_empty() {
+            let clr = flat(&search_frame, rect(box_r.size.width - 22., 2., 20., 22.), "×", "clearNav");
+            clr.resize(RIGHT);
+            clr.tip("清除筛选");
+        }
     }
     fn log_view(&mut self, top: &Obj) {
         let p = self.pal;
-        let bar = child(top, rect(0., 0., top.w(), 26.), p.bar, FLEX_W);
+        let bar_h = if self.log_row_height() <= 29. { 36. } else { 40. };
+        let bar = child(top, rect(0., 0., top.w(), bar_h), p.paper, FLEX_W);
+        let cy = ((bar_h - 24.) / 2.).round();
         let query = &self.s.query;
         let deep = self.s.log_start > 0;
         let compact = bar.w() < 820. && (deep || query.path.is_some());
-        let mut right = bar.w() - 3.;
+        let mut right = bar.w() - 10.;
         for (show, key, label, normal, short) in [
             (true, "jump", "跳转到…", 78., "跳转…"),
             (self.s.more, "more", "加载更多", 78., "↓"),
@@ -385,23 +422,23 @@ impl App {
             let w = if compact { if key == "jump" { 60. } else { 34. } } else { normal };
             right -= w;
             let title = if compact { short } else { label };
-            let r = rect(right, 1., w, 24.);
+            let r = rect(right, cy, w, 24.);
             let control =
                 if key == "jump" { flat(&bar, r, title, key) } else { button(&bar, r, title, key) };
             control.resize(RIGHT);
             control.tip(label);
             set!(control,setAccessibilityLabel:&*ns(label));
             self.layout.keep(key, control);
-            right -= 2.;
+            right -= 4.;
         }
         if self.page == Page::Search {
             let buttons = ["提交说明", "作者", "文件路径", "代码变化"];
             let kinds = if self.git() { &buttons[..] } else { &buttons[..3] };
-            let which = popup(&bar, rect(3., 1., 130., 24.), kinds, query.field, "searchType");
+            let which = popup(&bar, rect(12., cy, 130., 24.), kinds, query.field, "searchType");
             self.layout.keep("searchType", which);
             let field = input(
                 &bar,
-                rect(138., 1., (right - 144.).clamp(90., 445.), 24.),
+                rect(150., cy, (right - 158.).clamp(90., 445.), 24.),
                 &query.search,
                 "搜索提交",
                 "findQuery",
@@ -449,54 +486,65 @@ impl App {
             let width = if idx <= 1 {
                 96.
             } else if compact {
-                118.
+                110.
             } else {
-                155.
+                150.
             };
-            let pick = popup(&bar, rect(1., 1., width, 24.), &names, idx, "branchFilter");
+            let pick = popup(&bar, rect(10., cy, width, 24.), &names, idx, "branchFilter");
             self.layout.keep("branchFilter", pick);
-            let mut x = if idx > 1 { width + 4. } else { 105. };
+            let mut x = 10. + width + 8.;
             if self.git() {
+                let remote_w = if compact { 112. } else { 132. };
                 self.layout.keep(
                     "withRemote",
                     check(
                         &bar,
-                        rect(x, 2., 147., 22.),
+                        rect(x, cy + 1., remote_w, 22.),
                         "显示远程分支",
                         query.all_remotes,
                         "withRemote",
                     ),
                 );
+                let order_w = if compact { 82. } else { 94. };
                 self.layout.keep(
                     "order",
                     popup(
                         &bar,
-                        rect(x + 150., 1., 89., 24.),
+                        rect(x + remote_w + 4., cy, order_w, 24.),
                         &["日期顺序", "拓扑顺序"],
                         usize::from(!query.date_order),
                         "order",
                     ),
                 );
-                x += 245.;
+                x += remote_w + order_w + 12.;
             }
             if let Some(path) = &query.path {
-                let width = (right - x - 3.).clamp(31., 280.);
+                let width = (right - x - 4.).clamp(31., 260.);
                 let title = if width < 78. { "×".into() } else { format!("× {}", path.display()) };
-                let b = button(&bar, rect(x, 1., width, 24.), &title, "endFileLog");
+                let b = button(&bar, rect(x, cy, width, 24.), &title, "endFileLog");
                 let label = format!("清除文件筛选 · {}", path.display());
                 b.tip(&label);
                 set!(b,setAccessibilityLabel:&*ns(&label));
                 self.layout.keep("endFileLog", b)
             }
         }
-        line(&bar, 0., 25., bar.w(), 1., p.line, FLEX_W);
+        line(&bar, 0., bar_h - 1., bar.w(), 1., p.line, FLEX_W);
         let rows = self.s.rows.clone();
         let columns =
             Rc::new(std::cell::Cell::new(super::history_header::Columns::stored(&rows, &self.cfg)));
-        let t =
-            Table::new(top, rect(0., 46., top.w(), top.h() - 46.), "log", 19., p.paper, false, true);
+        let row_h = self.log_row_height();
+        let head_h = 27.;
+        let t = Table::new(
+            top,
+            rect(0., bar_h + head_h, top.w(), (top.h() - bar_h - head_h).max(40.)),
+            "log",
+            row_h,
+            p.paper,
+            false,
+            true,
+        );
         t.scroll.resize(FILL);
-        let header = super::history_header::install(top, &t.view, columns.clone(), p);
+        let header = super::history_header::install(top, bar_h, &t.view, columns.clone(), p);
         self.layout.keep("historyHeaders", header);
         // Keep the gutter in short histories as well so columns match the fixed header.
         set!(t.scroll,setScrollerStyle:0isize);
@@ -508,7 +556,10 @@ impl App {
         let n = rows.clone();
         let m = rows.clone();
         let head = self.s.snapshot.head.clone();
-        let stamp = self.s.snapshot.work_stamp.clone();
+        let current_branch = self.s.snapshot.branch.clone();
+        let remote_names: Vec<String> =
+            self.s.snapshot.remotes.iter().map(|(name, _)| format!("{name}/")).collect();
+        let changed_count = self.s.snapshot.files.iter().filter(|f| f.work != '!').count();
         let mut ahead = String::new();
         let snapshot = &self.s.snapshot;
         if snapshot.ahead > 0 {
@@ -539,39 +590,51 @@ impl App {
                 }
             },
             move |i, r, on| {
+                let h = r.size.height;
                 if on {
                     fill(r, p.select)
+                } else if i % 2 == 1 && i < count {
+                    fill(r, p.row_alt())
                 }
-                let fg = if on { p.selected_text } else { p.fg };
                 if i == count {
-                    print(r, "载入更多提交…", &font(12., false), p.blue, 1);
+                    print(r, "载入更多提交…", &font(12.5, false), p.blue, 1);
                     return;
                 }
                 if i < skip {
-                    curve(pt(12., 10.), pt(12., 19.), 1.5, p.muted);
-                    oval(12., 9.5, 5.4, p.paper);
-                    oval(12., 9.5, 4.5, p.muted);
-                    oval(12., 9.5, 2.8, p.paper);
-                    let [graph_width, date, author, sha, end] =
-                        columns.get().positions(r.size.width + 16.);
-                    for (x, next, value) in
-                        [(date, author, stamp.as_str()), (author, sha, "*"), (sha, end, "*")]
-                    {
-                        print(rect(x + 6., 0., next - x - 6., 19.), value, &font(11.6, false), fg, 0)
-                    }
+                    let cy = h / 2.;
+                    dash_line(pt(24., cy + 4.), pt(24., h), 2.0, p.hint);
+                    oval(24., cy, 5.2, p.paper);
+                    stroke_round(rect(19.5, cy - 4.5, 9., 9.), 4.5, 1.6, p.hint, 1.0);
+                    let [graph_width, author_x, _, _, _] = columns.get().positions(r.size.width + 16.);
+                    let text_x = graph_width + 10.;
                     print(
-                        rect(graph_width + 4., 0., date - graph_width - 6., 19.),
+                        rect(text_x, 0., (author_x - text_x - 42.).max(60.), h),
                         "未提交的更改",
-                        &font(12., true),
-                        fg,
+                        &font(13., true),
+                        if on { p.fg } else { p.muted },
                         0,
                     );
+                    if changed_count > 0 {
+                        let badge = changed_count.to_string();
+                        let bw = (12. + badge.len() as f64 * 6.).max(20.);
+                        let br = rect(text_x + 86., (h - 18.) / 2., bw, 18.);
+                        round(br, 9., p.soft);
+                        print(br, &badge, &font(11., true), p.muted, 1);
+                    }
                     return;
                 }
                 if skip != 0 && i == skip {
-                    curve(pt(12., 0.), pt(12., 8.), 1.5, p.muted)
+                    dash_line(pt(24., 0.), pt(24., h / 2. - 4.), 2.0, p.hint);
                 }
-                draw_log_row(&m[i - skip], r, on, p, columns.get(), (&head, &ahead), show_tags)
+                draw_log_row(
+                    &m[i - skip],
+                    r,
+                    on,
+                    p,
+                    columns.get(),
+                    (&head, &current_branch, &ahead, &remote_names),
+                    show_tags,
+                )
             },
         );
         let bare = self.repo.as_ref().is_some_and(|r| r.bare);
@@ -632,77 +695,126 @@ pub(super) fn draw_log_row(
     on: bool,
     p: Palette,
     columns: super::history_header::Columns,
-    (head, ahead): (&str, &str),
+    (head, current_branch, ahead, remotes): (&str, &str, &str, &[String]),
     show_tags: bool,
 ) {
     let h = r.size.height;
     let w = r.size.width;
     let c = &row.commit;
     let graph = &row.graph;
-    let palette = [0x3572b0, 0xd94c53, 0x219762, 0x8864ca, 0xd88717, 0x199ea8, 0xb6539b, 0x6f8c2e];
-    let col = |i: usize| if on { 0xffffff } else { palette[i % palette.len()] };
-    let [gw, date, author_x, sha, end] = columns.positions(w + 16.);
+    let palette = [0x0079e9, 0x13a07b, 0x965bdf, 0xe38328, 0xdb5493, 0x4684a8];
+    let col = |i: usize| palette[i % palette.len()];
+    let [gw, author_x, date_x, sha_x, end] = columns.positions(w + 16.);
     let step = columns.step(gw);
-    let x = |i: usize| 12. + (i as f64) * step;
+    let x = |i: usize| 24. + (i as f64) * step;
     for e in &graph.edges {
-        if x(e.from) > gw - 4. || x(e.to) > gw - 4. {
+        if x(e.from) > gw - 6. || x(e.to) > gw - 6. {
             continue;
         }
         let a = if e.upper { 0. } else { h / 2. };
-        curve(pt(x(e.from), a), pt(x(e.to), a + h / 2.), 1.65, col(e.color));
+        curve(pt(x(e.from), a), pt(x(e.to), a + h / 2.), 2.0, col(e.color));
     }
     let current = c.oid == head;
-    let cx = x(graph.column).min(gw - 4.);
-    oval(cx, h / 2., if current { 5.5 } else { 4.4 }, if on { p.select } else { p.paper });
-    oval(cx, h / 2., if current { 5. } else { 3.6 }, col(graph.color));
-    if current {
-        oval(cx, h / 2., 3.3, if on { p.select } else { p.paper });
-        oval(cx, h / 2., 2., col(graph.color))
+    let cx = x(graph.column).min(gw - 8.);
+    let cy = h / 2.;
+    let node_col = col(graph.color);
+    let ring = if on { p.select } else { p.paper };
+    if on || current {
+        oval(cx, cy, 6.2, ring);
+        oval(cx, cy, 5.2, node_col);
+        oval(cx, cy, 2.2, 0xffffff);
+    } else {
+        oval(cx, cy, 5.2, ring);
+        oval(cx, cy, 4.1, node_col);
     }
-    let fg = if on { 0x071724 } else { p.fg };
-    let mut offset = gw + 5.;
-    if current {
-        oval(offset + 4., h / 2., 4.4, fg);
-        oval(offset + 4., h / 2., 2.3, p.paper);
-        offset += 15.;
-    }
-    for (i, name) in c.refs.iter().filter(|name| show_tags || !name.starts_with("tag: ")).enumerate() {
-        let badge = if current && i == 0 && !ahead.is_empty() { 24. } else { 0. };
-        let width = (name.chars().count() as f64 * 6.3 + 23. + badge)
-            .min(180.)
-            .min((date - 26. - offset).max(0.));
+    let fg = p.fg;
+    let muted = p.muted;
+    let mut offset = gw + 10.;
+    for (i, name) in
+        c.refs.iter().filter(|name| show_tags || !name.starts_with("tag: ")).take(3).enumerate()
+    {
+        let is_tag = name.starts_with("tag: ");
+        let display = name.strip_prefix("tag: ").unwrap_or(name);
+        let is_remote = !is_tag && remotes.iter().any(|prefix| display.starts_with(prefix.as_str()));
+        let is_head_branch = current && !is_tag && !is_remote && (display == current_branch || i == 0);
+        let badge_w = if is_head_branch && !ahead.is_empty() { 26. } else { 0. };
+        let pill_font = font(11.5, is_head_branch);
+        let measured: NSSize = send!(ns(display), sizeWithAttributes: &*attributes(&pill_font, p.fg));
+        let width =
+            (measured.width.ceil() + 26. + badge_w).min(176.).min((author_x - 36. - offset).max(0.));
         if width < 34. {
             break;
         }
-        let b = rect(offset, 2., width, 15.);
-        round(b, 2.5, if p.dark { 0x344459 } else { 0xe6ebf1 });
-        round(
-            rect(offset, 2., 17., 15.),
-            2.5,
-            if name.starts_with("tag:") { 0x8b60ae } else { 0x3572b0 },
-        );
-        print(
-            rect(offset + 1., 2., 15., 15.),
-            if name.starts_with("tag:") { "#" } else { "⑂" },
-            &font(12., true),
-            0xffffff,
-            1,
-        );
-        print(rect(offset + 20., 2., width - 21. - badge, 15.), name, &font(10.8, false), p.fg, 0);
-        if badge > 0. {
-            let tag = rect(offset + width - badge, 2., badge, 15.);
-            round(tag, 2., if p.dark { 0x586886 } else { 0xd8d8d8 });
-            print(tag, ahead, &font(10., false), p.fg, 1)
+        let pill_h = 19.;
+        let py = ((h - pill_h) / 2.).round();
+        let b = rect(offset, py, width, pill_h);
+        if is_head_branch {
+            round(b, 5., p.accent);
+            symbol("arrow.triangle.branch", rect(offset + 5., py + 4., 11., 11.), 0xffffff);
+            print(
+                rect(offset + 19., py, width - 22. - badge_w, pill_h),
+                display,
+                &font(11.5, true),
+                0xffffff,
+                0,
+            );
+            if badge_w > 0. {
+                print(
+                    rect(offset + width - badge_w - 2., py, badge_w, pill_h),
+                    ahead,
+                    &font(10.5, true),
+                    0xffffff,
+                    2,
+                );
+            }
+        } else {
+            let tint = if is_tag {
+                0xb67718
+            } else if is_remote {
+                p.blue
+            } else {
+                node_col
+            };
+            round_alpha(b, 5., tint, if p.dark { 0.22 } else { 0.11 });
+            stroke_round(b, 5., 1., tint, if p.dark { 0.36 } else { 0.24 });
+            let icon_sf = if is_tag {
+                "tag"
+            } else if is_remote {
+                "cloud"
+            } else {
+                "arrow.triangle.branch"
+            };
+            symbol(icon_sf, rect(offset + 5., py + 4., 11., 11.), tint);
+            print(rect(offset + 19., py, width - 22., pill_h), display, &font(11.5, false), tint, 0);
         }
-        offset += width + 5.;
+        offset += width + 6.;
     }
-    let face = font(11.6, current);
-    print(rect(offset, 0., date - 4. - offset, h), &c.description, &face, fg, 0);
-    print(rect(date + 6., 0., author_x - date - 6., h), &c.date, &face, fg, 0);
-    let author =
-        if c.email.is_empty() { c.author.clone() } else { format!("{} <{}>", c.author, c.email) };
-    print(rect(author_x + 6., 0., sha - author_x - 8., h), &author, &face, fg, 0);
-    let chars = (((end - sha - 6.) / 7.6).floor() as usize).max(7);
+    print(
+        rect(offset, 0., (author_x - 8. - offset).max(0.), h),
+        &c.description,
+        &font(13., on || current),
+        fg,
+        0,
+    );
+    let av_sz = (h - 10.).clamp(18., 21.);
+    if author_x + av_sz + 14. < date_x {
+        draw_avatar(rect(author_x + 10., (h - av_sz) / 2., av_sz, av_sz), &c.author, &c.email, p);
+        print(
+            rect(author_x + 16. + av_sz, 0., (date_x - author_x - 22. - av_sz).max(0.), h),
+            &c.author,
+            &font(12., false),
+            muted,
+            0,
+        );
+    }
+    print(
+        rect(date_x + 10., 0., (sha_x - date_x - 14.).max(0.), h),
+        &c.date,
+        &font(12., false),
+        muted,
+        0,
+    );
+    let chars = (((end - sha_x - 12.) / 7.5).floor() as usize).max(7);
     let id = c.oid.get(..chars).unwrap_or(&c.oid);
-    print(rect(sha + 6., 0., end - sha - 5., h), id, &face, fg, 0);
+    print(rect(sha_x + 10., 0., (end - sha_x - 12.).max(0.), h), id, &mono(12.), muted, 0);
 }

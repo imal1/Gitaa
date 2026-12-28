@@ -739,3 +739,73 @@ fn network_settings_stay_local_and_reject_persisted_secrets() {
         assert!(profile.validate().is_err());
     }
 }
+
+#[test]
+fn update_semver_comparison_and_prereleases() {
+    use gitaa::update::{is_newer, normalize_version, parse_version};
+
+    assert_eq!(normalize_version("v0.2.0"), "0.2.0");
+    assert_eq!(parse_version("v1.2.3"), Some((1, 2, 3, String::new())));
+    assert_eq!(parse_version("0.2"), Some((0, 2, 0, String::new())));
+    assert_eq!(parse_version("not-a-version"), None);
+
+    assert!(is_newer("0.1.0", "0.2.0"));
+    assert!(is_newer("0.2.0", "v0.10.0"));
+    assert!(is_newer("0.9.9", "1.0.0"));
+    assert!(is_newer("0.2.0-rc.1", "0.2.0"));
+    assert!(is_newer("0.2.0-beta.2", "0.2.0-beta.10"));
+    assert!(!is_newer("0.2.0", "0.2.0"));
+    assert!(!is_newer("0.2.0", "v0.1.9"));
+    assert!(!is_newer("0.2.0", "0.2.0-rc.1"));
+}
+
+#[test]
+fn update_release_json_parsing_and_security_filters() {
+    use gitaa::update::parse_release;
+
+    let digest = "a".repeat(64);
+    let body = serde_json::json!({
+        "tag_name": "v0.3.0",
+        "name": "Gitaa v0.3.0",
+        "body": "## 更新内容\n- 支持自动检测版本",
+        "html_url": "https://github.com/imal1/Gitaa/releases/tag/v0.3.0",
+        "published_at": "2026-12-28T12:00:00Z",
+        "draft": false,
+        "assets": [
+            {
+                "name": "Gitaa-source.zip",
+                "size": 100,
+                "browser_download_url": "https://github.com/imal1/Gitaa/releases/download/v0.3.0/Gitaa-source.zip"
+            },
+            {
+                "name": "Gitaa-arm64.zip",
+                "size": 2097152,
+                "digest": format!("sha256:{digest}"),
+                "browser_download_url": "https://github.com/imal1/Gitaa/releases/download/v0.3.0/Gitaa-arm64.zip"
+            }
+        ]
+    });
+    let parsed = parse_release(body.to_string().as_bytes(), None).unwrap();
+    assert_eq!(parsed.tag, "v0.3.0");
+    assert_eq!(parsed.version, "0.3.0");
+    assert_eq!(parsed.asset_name.as_deref(), Some("Gitaa-arm64.zip"));
+    assert_eq!(parsed.asset_digest.as_deref(), Some(digest.as_str()));
+    assert!(parsed.is_newer_than("0.2.0"));
+
+    // Reject untrusted download host and fallback html_url safely.
+    let untrusted = serde_json::json!({
+        "tag_name": "v0.4.0",
+        "html_url": "http://evil.example/release",
+        "assets": [{
+            "name": "Gitaa-arm64.zip",
+            "browser_download_url": "https://evil.example/Gitaa-arm64.zip"
+        }]
+    });
+    let safe = parse_release(untrusted.to_string().as_bytes(), None).unwrap();
+    assert_eq!(safe.html_url, gitaa::update::RELEASES_PAGE_URL);
+    assert!(safe.asset_url.is_none());
+
+    // Reject draft releases.
+    let draft = serde_json::json!({ "tag_name": "v0.5.0", "draft": true });
+    assert!(parse_release(draft.to_string().as_bytes(), None).is_err());
+}

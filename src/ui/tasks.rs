@@ -29,9 +29,12 @@ pub enum Slot {
     Probe,
     Auth,
     Portrait,
+    Update,
 }
 pub enum Payload {
     Portrait(String, Option<Vec<u8>>),
+    Update(bool, std::result::Result<gitaa::update::ReleaseInfo, String>),
+    UpdateDownloaded(PathBuf, u64),
     Authorized(Box<super::oauth::Binding>),
     Previewed(Option<gitaa::vcs::content::PreviewFile>),
     Status(Box<Snapshot>),
@@ -90,7 +93,7 @@ impl Tasks {
     pub fn active(&self) -> Option<&Task> {
         self.active
             .iter()
-            .filter(|(_, t)| t.slot != Slot::Portrait)
+            .filter(|(_, t)| t.slot != Slot::Portrait && t.title != "后台检查更新")
             .max_by_key(|(n, t)| (t.slot == Slot::Write, **n))
             .map(|(_, t)| t)
     }

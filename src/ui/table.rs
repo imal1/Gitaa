@@ -26,7 +26,8 @@ define_class!(
         #[unsafe(method(drawBackgroundInRect:))]
         fn paint_background(&self,_rect:Rect){
             let r:Rect=unsafe{msg_send![self,bounds]};
-            super::art::fill(r,*self.ivars());
+            let pill=rect(4.,2.,(r.size.width-8.).max(0.),(r.size.height-4.).max(0.));
+            super::art::round(pill,8.,*self.ivars());
         }
     }
 );
@@ -316,16 +317,46 @@ impl Table {
         outline: bool,
         multi: bool,
     ) -> Self {
+        Self::build(parent, r, key, height, Some(bg), outline, multi)
+    }
+    pub fn new_transparent(
+        parent: &Obj,
+        r: Rect,
+        key: &str,
+        height: f64,
+        outline: bool,
+        multi: bool,
+    ) -> Self {
+        Self::build(parent, r, key, height, None, outline, multi)
+    }
+    fn build(
+        parent: &Obj,
+        r: Rect,
+        key: &str,
+        height: f64,
+        bg: Option<u32>,
+        outline: bool,
+        multi: bool,
+    ) -> Self {
         let source: Retained<GitaaRows> = unsafe {
             let o = GitaaRows::alloc(mtm()).set_ivars(State::default());
             msg_send![super(o), init]
         };
         source.ivars().key.replace(key.into());
-        let scroll = scroll(parent, r, bg, true);
+        let scroll = if let Some(rgb) = bg {
+            scroll(parent, r, rgb, true)
+        } else {
+            transparent_scroll(parent, r, false)
+        };
         let f = rect(0., 0., r.size.width, r.size.height);
         let t = if outline { new_view!(NSOutlineView, f) } else { new_view!(NSTableView, f) };
         t.set_id(key);
-        t.bg(bg);
+        if let Some(rgb) = bg {
+            t.bg(rgb);
+        } else {
+            let clear: Color = unsafe { msg_send![class!(NSColor), clearColor] };
+            set!(t, setBackgroundColor: &*clear);
+        }
         t.resize(FLEX_W);
         let label = match key {
             "nav" => "工作区与引用",

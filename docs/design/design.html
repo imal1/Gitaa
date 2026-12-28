@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Gitaa 第一版 macOS 工作区设计说明。涵盖历史图、文件差异、暂存与提交、键盘操作、异常恢复和 Figma 导入。">
+<title>Gitaa 工作区设计 · macOS 27</title>
+<link rel="icon" href="assets/Gitaa.png">
+<style>
+:root {
+  --bg: #ffffff;
+  --surface: #f5f5f7;
+  --surface-warm: #fbfbfd;
+
+  --fg: #1d1d1f;
+  --fg-2: #424245;
+  --muted: #6e6e73;
+  --meta: #86868b;
+
+  --border: #d2d2d7;
+  --border-soft: #e8e8ed;
+
+  --accent: #0071e3;
+  --accent-on: #ffffff;
+  --accent-hover: #0077ed;
+  --accent-active: #0066cc;
+
+  --success: #16a34a;
+  --warn:    #eab308;
+  --danger:  #dc2626;
+
+  --font-display:
+    "SF Pro Display", "SF Pro Icons", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-body:
+    "SF Pro Text", "SF Pro Icons", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono:
+    "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+
+  --text-xs:   12px;
+  --text-sm:   14px;
+  --text-base: 17px;
+  --text-lg:   21px;
+  --text-xl:   28px;
+  --text-2xl:  40px;
+  --text-3xl:  56px;
+  --text-4xl:  80px;
+  --leading-body:  1.47;
+  --leading-tight: 1.05;
+  --tracking-display: -0.015em;
+
+  --space-1:  4px;
+  --space-2:  8px;
+  --space-3:  12px;
+  --space-4:  16px;
+  --space-5:  20px;
+  --space-6:  24px;
+  --space-8:  32px;
+  --space-12: 48px;
+
+  --section-y-desktop: 100px;
+  --section-y-tablet:  64px;
+  --section-y-phone:   40px;
+  --radius-sm:   8px;
+  --radius-md:   12px;
+  --radius-lg:   18px;
+  --radius-pill: 980px;
+  --elev-flat:   none;
+  --elev-ring:   0 0 0 1px var(--border);
+  --elev-raised: 0 12px 32px rgba(0, 0, 0, 0.08);
+  --focus-ring: 0 0 0 4px color-mix(in oklab, var(--accent), transparent 65%);
+
+  --motion-fast:   150ms;
+  --motion-base:   220ms;
+  --ease-standard: cubic-bezier(0.28, 0, 0.22, 1);
+  --container-max:            1024px;
+  --container-gutter-desktop: 22px;
+  --container-gutter-tablet:  18px;
+  --container-gutter-phone:   16px;
+}
+
+:root{
+ --text:var(--fg);--sub:var(--fg-2);--weak:var(--muted);--canvas:var(--bg);--quiet:var(--surface);--rule:var(--border-soft);
+ --link:var(--accent-active);--highlight:#eaf3ff;--header:64px;--width:1184px;--read:43em;--gap:clamp(32px,5.5vw,84px);
+ --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",var(--font-body);
+ --display:-apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang SC","Microsoft YaHei",var(--font-display);
+ --copy:17px;--note:14px;--meta-size:13px;--heading:clamp(27px,3.2vw,34px);--chapter:64px;--icon:18px;--table-size:16px;
+ --sample-blue:#0071e3;--sample-link:#0066cc;--sky:#9cdfff;--haze:#dfedfb;--horizon:#a1bff8;--ocean:#2389e3;--sea:#0847a1;
+ --ink-light:#19212c;--ink-dark:#f3f5fb;--surface-light:#fff;--surface-dark:#1c2027;--blue-light:#006ee6;--blue-dark:#67b5ff;
+ --add-light:#e0f7e8;--add-dark:#163d30;--del-light:#ffe9ea;--del-dark:#49262e;
+ --mint:#098458;--mint-dark:#66dcab;--red-light:#c63839;--red-dark:#ff9692;--preview-edge:#ffffffbb;
+ --steel:#4c5f73;--sash:#f6f8fb;--sash-dark:#242932;--frost:rgba(242,248,255,.72);--smoke:rgba(24,31,48,.80);
+ --night:#bdc6d5;--wash:#dbeaff;--wash-dark:#244673;--wire:#3084de;--leaf:#13a07b;
+ --traffic-red:#ff5e57;--traffic-yellow:#ffbd30;--traffic-green:#28c840
+}
+@media(prefers-color-scheme:dark){:root{--text:var(--ink-dark);--sub:#ccd3dd;--weak:#abb5c4;--canvas:#17181a;--quiet:#24262a;--rule:#383a40;--link:#78baff;--highlight:#163858;color-scheme:dark}}
+*{box-sizing:border-box}
+html{scroll-padding-top:calc(var(--header) + 28px);scroll-behavior:smooth}
+body{margin:0;font:var(--copy)/1.72 var(--sans);background:var(--canvas);color:var(--text);text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,ol,ul,dl,dd,figure{margin:0}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;font-weight:640;letter-spacing:var(--tracking-display)}
+h1{font-size:clamp(36px,4.5vw,54px);line-height:1.15;margin:10px 0 16px;letter-spacing:-.032em}
+h2{font-size:var(--heading);line-height:1.27;margin-bottom:16px}
+h3{font-size:21px;line-height:1.4;margin:32px 0 10px}
+p,li,td,dd{color:var(--sub);overflow-wrap:anywhere;text-wrap:pretty}
+p{max-width:var(--read)}
+strong,dt,th{color:var(--text);font-weight:600}
+p+p{margin-top:12px}
+a{color:var(--link);text-decoration:none;text-underline-offset:4px}
+a:hover{text-decoration:underline}
+a,button,select{touch-action:manipulation}
+:focus-visible{outline:3px solid var(--link);outline-offset:3px;border-radius:var(--radius-sm)}
+button,select{font:inherit;cursor:pointer;color:inherit}
+svg.icon{width:var(--icon);height:var(--icon);flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+code,kbd{font-family:var(--font-mono);font-size:.89em}
+code{overflow-wrap:anywhere}
+kbd{white-space:nowrap;font:500 14px/1.4 var(--sans);color:var(--text);border:1px solid var(--rule);border-radius:6px;background:var(--quiet);padding:2px 6px;box-shadow:0 1px var(--rule)}
+.skip{position:absolute;top:8px;left:8px;z-index:10;background:var(--canvas);padding:10px;clip-path:inset(100%)}
+.skip:focus{clip-path:none}
+.outer{max-width:calc(var(--width) + 80px);padding-inline:40px;margin-inline:auto}
+.top{position:sticky;top:0;z-index:4;border-bottom:1px solid var(--rule);background:color-mix(in srgb,var(--canvas) 90%,transparent);backdrop-filter:blur(22px) saturate(145%);-webkit-backdrop-filter:blur(22px) saturate(145%)}
+.top .outer,.identity,.top nav,.launch,.preview-tools,.switch,.flow-header,.trail{display:flex;align-items:center}
+.top .outer{min-height:var(--header);justify-content:space-between;gap:12px}
+.identity{color:var(--text);gap:10px;font-size:20px;font-weight:650;letter-spacing:-.03em}
+.identity img{display:block;width:36px;height:auto}
+.identity span{font-size:var(--note);font-weight:500;letter-spacing:0;color:var(--sub);padding-left:14px;border-left:1px solid var(--rule);margin-left:4px}
+.top nav{gap:24px;font-size:var(--note)}
+.top nav>a:first-child{color:var(--sub)}
+.launch{gap:7px;color:var(--accent-on);background:var(--accent);padding:7px 16px;border-radius:var(--radius-pill);font-weight:500;--icon:15px}
+.launch:hover{background:var(--accent-active);text-decoration:none}
+.layout{display:grid;grid-template-columns:198px minmax(0,1fr);gap:var(--gap);align-items:start}
+aside{position:sticky;top:calc(var(--header) + 40px);max-height:calc(100dvh - var(--header) - 60px);overflow:auto;padding:8px 4px 16px;font-size:var(--note)}
+aside h2{font-size:var(--meta-size);color:var(--weak);font-weight:500;margin:0 0 14px;padding-left:12px}
+aside nav{display:grid;gap:4px}
+aside a{display:flex;gap:14px;align-items:baseline;color:var(--sub);padding:8px 12px;border-radius:var(--radius-sm);transition:background var(--motion-fast) var(--ease-standard)}
+aside a span{font:12px var(--font-mono);font-variant-numeric:tabular-nums}
+aside a:hover{background:var(--quiet);text-decoration:none}
+aside a[aria-current]{background:var(--highlight);color:var(--link);font-weight:600}
+aside .back{margin:24px 0 0;padding-top:16px;border-top:1px solid var(--rule);border-radius:0;color:var(--weak);font-size:var(--meta-size)}
+main{min-width:0;padding-block:48px 72px}
+.eyebrow{color:var(--weak);font-size:var(--note);font-weight:500;letter-spacing:.01em}
+.eyebrow b{color:var(--link);font-weight:600}
+.eyebrow span{margin:0 10px}
+.lead{font-size:clamp(17px,1.7vw,20px);line-height:1.65;max-width:38em}
+section{padding-block:var(--chapter);border-bottom:1px solid var(--rule)}
+section:first-of-type{padding-top:36px}
+section:first-of-type h2{font-size:23px;margin-bottom:0}
+section>.number{font:500 13px/1.5 var(--font-mono);letter-spacing:.05em;color:var(--link);margin-bottom:8px}
+.note,figcaption{font-size:var(--note);color:var(--weak);line-height:1.65;margin-top:12px;max-width:none}
+.preview-tools{gap:12px;flex-wrap:wrap;justify-content:space-between;margin-bottom:14px}
+.switch{border-radius:10px;background:var(--quiet);padding:3px;gap:3px}
+.switch button,.preview-tools select{font-size:var(--note);border:0;font-weight:500;border-radius:8px;background:none;padding:5px 13px;line-height:1.4;min-height:32px}
+.preview-tools select{background:var(--quiet);border:1px solid var(--rule);padding-inline:10px}
+.switch button[aria-pressed=true]{background:var(--canvas);box-shadow:0 1px 4px #0002,0 0 0 1px var(--rule);color:var(--text)}
+.switch button[aria-pressed=false]:hover{color:var(--link)}
+figure{margin-bottom:28px}
+figure [hidden]{display:none!important}
+.preview{
+ --face:var(--surface-light);--fg-preview:var(--ink-light);--side-fg:var(--steel);--cap:var(--sash);--chosen:var(--wash);--ice:var(--frost);
+ --plus:var(--add-light);--minus:var(--del-light);--action:var(--sample-link);--added:var(--mint);--removed:var(--red-light);
+ --hair:color-mix(in srgb,var(--fg-preview) 13%,transparent);--blur:30px;--blue-branch:var(--wire);--edge-light:var(--preview-edge);
+ background:radial-gradient(ellipse 95% 135% at 88% -40%,var(--haze) 0%,var(--horizon) 57%,transparent 58%),radial-gradient(ellipse 80% 140% at 4% -38%,var(--sky) 10%,var(--wire) 79%,transparent 80%),linear-gradient(150deg,var(--sky) 8%,var(--sea) 65%,var(--ocean));
+ border-radius:18px;padding:clamp(16px,2.6vw,36px);color:var(--fg-preview);isolation:isolate;overflow:hidden;font-size:13px;line-height:1.45;container-type:inline-size;--icon:16px
+}
+.preview[data-theme=dark]{--face:var(--surface-dark);--fg-preview:var(--ink-dark);--side-fg:var(--night);--cap:var(--sash-dark);--chosen:var(--wash-dark);--ice:var(--smoke);--action:var(--blue-dark);--added:var(--mint-dark);--removed:var(--red-dark);--plus:var(--add-dark);--minus:var(--del-dark);--edge-light:#ffffff40;--sky:#3b739d;--haze:#485678;--horizon:#284675;--wire:#285a99;--sea:#0d1842;--ocean:#133e71}
+.preview[data-material=clear]{--ice:color-mix(in srgb,var(--face) 52%,transparent);--blur:20px}
+.preview[data-material=solid]{--ice:var(--cap);--blur:0px}
+.mac{overflow:hidden;border:1px solid var(--edge-light);border-radius:16px;background:var(--ice);box-shadow:0 14px 30px #041c4a44,0 1px 4px #1739572b;backdrop-filter:blur(var(--blur)) saturate(150%);-webkit-backdrop-filter:blur(var(--blur)) saturate(150%);transition:background var(--motion-base) var(--ease-standard)}
+.mac-top,.mac-top>div,.mocktools,.mocktools span,.tree span,.mock-head,.line,.file,.commit,.mockfoot,.tag,.m-title,.diff-head{display:flex;align-items:center}
+.mac-top{gap:16px;padding:8px 16px;border-bottom:1px solid var(--hair)}
+.dots{gap:7px;margin-right:10px}
+.dots i{width:10px;height:10px;border-radius:50%;background:var(--traffic-red)}
+.dots i:nth-child(2){background:var(--traffic-yellow)}.dots i:nth-child(3){background:var(--traffic-green)}
+.mac-top .tab{padding:4px 12px;color:var(--fg-preview);background:var(--face);box-shadow:0 1px 4px #0001;border-radius:7px;min-width:112px;gap:8px;font-weight:600}
+.tab svg,.tree svg{color:var(--action)}
+.mac-top>div:last-child{margin-left:auto;gap:16px}
+.mocktools{gap:18px;padding:10px 16px;border-bottom:1px solid var(--hair);background:color-mix(in srgb,var(--face) 22%,transparent)}
+.mocktools span{gap:5px;white-space:nowrap}
+.mocktools .end{margin-left:auto}
+.mocktools i{display:block;height:15px;width:1px;background:var(--hair)}
+.shell{display:grid;grid-template-columns:22% minmax(0,1fr)}
+.tree{padding:10px 8px;border-right:1px solid var(--hair);background:color-mix(in srgb,var(--face) 26%,transparent)}
+.tree small{display:block;font-size:12px;font-weight:570;color:var(--side-fg);padding:3px 10px}
+.tree small+span{margin-top:4px}
+.tree span{padding:5px 10px;gap:8px;border-radius:7px;font-weight:500;margin-bottom:2px}
+.tree span.active{color:white;background:var(--sample-blue)}
+.tree span.active svg{color:inherit}
+.tree span i{font-style:normal;margin-left:auto;font-size:12px}
+.tree span+small{margin-top:12px}
+.mainpane{display:flex;flex-direction:column;min-width:0;background:var(--face)}
+.mock-head{padding:7px 12px;gap:12px;background:var(--cap);border-bottom:1px solid var(--hair);font-size:12px;color:var(--side-fg)}
+.mock-head span:last-child{margin-left:auto}
+.commit{gap:8px;min-height:32px;padding:0 12px;line-height:1.4}
+.commit:nth-child(odd){background:var(--cap)}
+.commit.chosen,.file.chosen{background:var(--chosen)}
+.commit time{font:11px var(--font-mono);color:var(--side-fg);margin-left:auto}
+.commit>svg{display:block;width:40px;flex:none;align-self:stretch;height:32px}
+.tag{gap:4px;font-size:11px;border-radius:5px;padding:1px 6px;background:var(--sample-blue);color:white;--icon:12px;white-space:nowrap}
+.file{justify-content:space-between;min-height:29px;padding:4px 12px;gap:8px;font-size:12px}
+.file b{color:var(--action)}
+.bottom,.filearea{display:grid;grid-template-columns:minmax(0,42%) minmax(0,1fr);border-top:1px solid var(--hair);flex:1}
+.filearea{border-top:0}
+.details{border-right:1px solid var(--hair);min-width:0}
+.m-title{gap:6px;font-size:12px;padding:9px 12px}
+.m-title code{color:var(--action)}
+.diff-head{padding:8px 12px;border-bottom:1px solid var(--hair);font-size:12px;gap:6px;font-weight:550}
+.diff-head b:first-of-type{margin-left:auto;color:var(--added)}
+.diff-head b:last-of-type{color:var(--removed)}
+.line{font:12px/1.95 var(--font-mono);padding-inline:10px;overflow-wrap:anywhere;white-space:pre-wrap}
+.line.add{background:var(--plus);color:var(--added)}
+.line.sub{background:var(--minus);color:var(--removed)}
+.entry{padding:14px 16px;border-top:1px solid var(--hair);background:var(--cap)}
+.entry div{min-height:44px;background:var(--face);border:1px solid var(--hair);border-radius:6px;padding:8px 10px}
+.entry p{display:flex;color:var(--fg-preview);justify-content:space-between;align-items:center;margin:10px 0 0;gap:12px;font-size:12px}
+.entry em{font-style:normal;background:var(--sample-blue);color:white;border-radius:7px;padding:5px 12px}
+.mockfoot{justify-content:space-between;padding:5px 14px;font-size:11px;border-top:1px solid var(--hair);gap:8px;background:color-mix(in srgb,var(--face) 25%,transparent)}
+.mockfoot span{display:flex;gap:6px;align-items:center}
+@container(max-width:720px){.mocktools{gap:12px}.mocktools .opt,.tree .opt,.commit time{display:none}.tree span{padding-inline:6px}.mocktools span{font-size:12px}.line{font-size:11px}.mac-top{gap:10px}.commit{padding-inline:8px;gap:5px}.file{padding-inline:8px}.commit>svg{width:30px}.m-title{font-size:11px;flex-wrap:wrap}}
+@container(max-width:524px){.tree,.mocktools .minor,.mac-top .minor,.commit .tag,.commit>svg,.mockfoot span:last-child{display:none}.shell{grid-template-columns:1fr}.bottom,.filearea{grid-template-columns:1fr}.details{border-right:0;border-bottom:1px solid var(--hair)}.mocktools{gap:12px;padding-inline:10px;flex-wrap:wrap}.mac-top{padding-inline:10px;gap:8px}.dots{gap:4px;margin:0}.mac-top .tab{min-width:0;padding-inline:6px}.commit{min-height:30px;font-size:12px}.mock-head{flex-wrap:wrap}.line{padding-inline:8px}.entry p{flex-wrap:wrap}.mockfoot{font-size:10px}}
+
+
+.table-scroll{overflow-x:auto;margin:20px 0 8px;scrollbar-width:thin}
+table{border-collapse:collapse;width:100%;font-size:var(--table-size);line-height:1.62;text-align:left;vertical-align:top}
+caption{text-align:left;font-size:var(--note);font-weight:600;color:var(--sub);margin-bottom:10px}
+th,td{padding:13px 14px;vertical-align:top;border-bottom:1px solid var(--rule)}
+thead th{background:var(--quiet);font-size:var(--note);font-weight:550;color:var(--sub)}
+thead th:first-child{border-top-left-radius:10px}
+thead th:last-child{border-top-right-radius:10px}
+tbody th{font-size:15px;min-width:7.2em;width:21%}
+.wide{min-width:650px}
+.spec th:first-child{width:22%}
+.spec td:nth-child(2),.spec td:nth-child(3){white-space:nowrap}
+.swatch{display:inline-block;vertical-align:-3px;margin-right:8px;width:16px;height:16px;border-radius:5px;background:var(--color);box-shadow:inset 0 0 0 1px #7775}
+.terms{margin:20px 0 0;display:grid;grid-template-columns:minmax(120px,21%) 1fr;font-size:var(--table-size)}
+.terms>*{padding:14px 0;border-top:1px solid var(--rule)}
+.terms dt{padding-right:16px}
+.steps{list-style:none;counter-reset:step;display:grid;gap:18px;padding:0;margin:18px 0}
+.steps li{counter-increment:step;display:grid;grid-template-columns:30px minmax(0,1fr);align-items:baseline;gap:14px}
+.steps li::before{content:counter(step);display:grid;place-items:center;width:28px;aspect-ratio:1;border-radius:50%;font-size:var(--note);font-weight:600;color:var(--link);background:var(--highlight)}
+.steps strong{display:block;margin-bottom:3px}
+.trail{font-size:15px;gap:10px;flex-wrap:wrap;line-height:1.5;margin:18px 0 12px;color:var(--sub)}
+.trail b{font-weight:550;color:var(--text)}
+.trail span{color:var(--link)}
+.keylist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:36px;margin-top:16px}
+.keylist div{display:flex;align-items:baseline;justify-content:space-between;padding:10px 0;gap:12px;border-bottom:1px solid var(--rule);font-size:15px}
+.keylist dt{font-weight:450}
+.keylist dd{text-align:right;flex:none}
+.references{margin-top:36px}
+.references h2{font-size:19px}
+.references ul{padding-left:20px;font-size:var(--note)}
+.references li{margin:6px 0}
+@media(max-width:1000px){.outer{padding-inline:24px}.layout{grid-template-columns:166px minmax(0,1fr);gap:26px}.keylist{column-gap:24px}}
+@media(max-width:880px){.layout{display:block}aside{position:static;max-height:none;overflow:visible;padding:20px 0 0}aside nav{display:flex;flex-wrap:wrap;gap:4px 8px}aside h2,aside a span,aside .back{display:none}aside a{padding:6px 9px;font-size:13px}main{padding-top:32px}}
+@media(max-width:620px){:root{--copy:16px;--table-size:15px;--chapter:44px;--header:56px}.outer{padding-inline:18px}.identity{font-size:18px;gap:6px}.identity img{width:32px}.identity span{font-size:13px;padding-left:8px}.top nav>a:first-child{display:none}.launch{min-height:40px;padding:8px 12px}.preview-tools{align-items:flex-start;gap:10px}.preview-tools h2{flex:0 0 100%}.switch{flex-wrap:wrap}.switch button,.preview-tools select{min-height:42px;font-size:13px;padding:6px 10px}.keylist{grid-template-columns:1fr}.terms{display:block}.terms dt{padding-bottom:0}.terms dd{padding-top:6px;border-top:none}.steps li{gap:10px}th,td{padding:10px 8px}tbody th{min-width:5.4em}.note,figcaption{font-size:13px}h3{font-size:19px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition:none!important}}
+@media print{
+ @page{size:A4;margin:16mm 15mm 17mm}
+ :root{color-scheme:light;--canvas:white;--text:#151619;--sub:#33363a;--weak:#50545a;--rule:#d7dae0;--quiet:#f4f5f7;--link:#164e90;--chapter:22pt;--copy:11pt;--note:9pt;--table-size:10pt;--heading:19pt}
+ body{print-color-adjust:exact;-webkit-print-color-adjust:exact;line-height:1.55}
+ .top,aside,.skip,.switch,.preview-tools select,.back{display:none}
+ .outer,.layout,main{padding:0;display:block;max-width:none}
+ .table-scroll{overflow:visible}
+ .wide{min-width:0}
+ .mac{box-shadow:none}
+ .preview{padding:15px}
+ h1{font-size:29pt}h3{font-size:13pt;margin:14pt 0 6pt}
+ h1,h2,h3,.number,caption,thead,.trail{break-after:avoid}
+ table{width:100%}thead{display:table-header-group}tr,li,figure,.terms dt,.keylist div{break-inside:avoid}
+ th,td{padding:6pt 5pt}tbody th,.keylist div{font-size:10pt}
+ p,li{orphans:3;widows:3}
+ a{color:inherit}kbd{box-shadow:none}
+}
+</style>
+</head>
+<body id="top">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+ <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+ <symbol id="menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+ <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+ <symbol id="file" viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5ZM14 3v6h5M9 13h6M9 17h5"/></symbol>
+ <symbol id="folder" viewBox="0 0 24 24"><path d="M2.5 6a2 2 0 0 1 2-2h5l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2zM3 9h18"/></symbol>
+ <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+ <symbol id="history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M2 5l1 6 6-2M12 7v5l3 2"/></symbol>
+ <symbol id="commit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m7.5 12 3 3 6-6"/></symbol>
+ <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 8v8m0-1c1-5 11-1 12-7"/></symbol>
+ <symbol id="merge" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="19" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 8v8M6 7c0 7 12 3 12 9"/></symbol>
+ <symbol id="push" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M3 14v6h18v-6"/></symbol>
+ <symbol id="pull" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M3 14v6h18v-6"/></symbol>
+ <symbol id="terminal" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+ <symbol id="options" viewBox="0 0 24 24"><path d="M3 7h7m4 0h7M3 17h11m4 0h3"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></symbol>
+</defs></svg>
+<a class="skip" href="#main">跳至正文</a>
+<header class="top"><div class="outer">
+ <a class="identity" href="#top"><img src="assets/Gitaa.png" width="128" height="128" alt="">Gitaa<span>设计文档</span></a>
+ <nav aria-label="交付入口"><a href="#handoff">Figma 导入</a><a class="launch" href="./index.html" target="_blank" rel="noopener">打开原型 <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#arrow"/></svg></a></nav>
+</div></header>
+<div class="outer layout">
+<aside><h2>本文目录</h2><nav aria-label="本文目录">
+<a href="#layout" aria-current="location"><span>01</span>工作区布局</a>
+<a href="#material"><span>02</span>外观与组件</a>
+<a href="#workflow"><span>03</span>核心操作流程</a>
+<a href="#scope"><span>04</span>功能索引</a>
+<a href="#keys"><span>05</span>快捷键与手势</a>
+<a href="#recovery"><span>06</span>异常与恢复</a>
+<a href="#handoff"><span>07</span>交付与 Figma</a>
+</nav><a class="back" href="#top">↑　回到顶部</a></aside>
+<main id="main"><article>
+<header>
+<p class="eyebrow"><b>macOS 27</b><span aria-hidden="true">/</span>第一版交互原型</p>
+<h1>Gitaa 工作区设计</h1>
+<p class="lead">让开发者在同一个窗口里读懂提交关系、核对改动并完成提交。切换任务时，仓库标签和分支树留在原位，文件与代码差异始终并排出现。</p>
+</header>
+<section id="layout">
+<div class="preview-tools"><h2>工作区布局</h2>
+<div class="switch" role="group" aria-label="切换工作区示意图">
+<button type="button" aria-pressed="true" data-view="log" aria-controls="demo-log">历史记录</button>
+<button type="button" aria-pressed="false" data-view="work" aria-controls="demo-work">文件状态</button>
+</div></div>
+<figure aria-labelledby="demo-label">
+<div class="preview" id="sample" data-theme="light" data-material="normal" aria-hidden="true">
+ <div class="mac">
+ <div class="mac-top"><div class="dots"><i></i><i></i><i></i></div><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#panel"/></svg><div class="tab"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#folder"/></svg>Gitaa</div><span class="minor">gitaa-web</span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#plus"/></svg><div><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#history"/></svg><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#menu"/></svg></div></div>
+ <div class="mocktools"><span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#commit"/></svg>提交</span><i></i><span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#pull"/></svg>拉取</span><span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#push"/></svg>推送</span><i class="minor"></i><span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#branch"/></svg>分支</span><span class="minor"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#merge"/></svg>合并</span><span class="end opt"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#terminal"/></svg>终端</span><span class="minor"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#options"/></svg>设置</span></div>
+ <div class="shell">
+ <div class="tree"><small>工作区</small><span id="side-work"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#file"/></svg>文件状态<i>3</i></span><span id="side-log" class="active"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#history"/></svg>历史记录</span><span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#search"/></svg>搜索</span><small>分支</small><span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#branch"/></svg>main<i>✓</i></span><span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#branch"/></svg>develop</span><span class="opt"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#branch"/></svg>feature/search</span></div>
+ <div class="mainpane" id="demo-log">
+ <div class="mock-head"><span>所有分支 ⌄</span><span>日期顺序 ⌄</span><span>搜索提交　⌘F</span></div>
+ <div class="commit chosen"><svg viewBox="0 0 40 32"><path d="M10 16v16" stroke="var(--blue-branch)" stroke-width="2"/><circle cx="10" cy="16" r="5" fill="var(--blue-branch)" stroke="var(--face)" stroke-width="1.5"/></svg><span class="tag"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#branch"/></svg>main</span>优化仓库搜索，支持按名称和路径过滤<time>8f3a2c1</time></div>
+ <div class="commit"><svg viewBox="0 0 40 32"><path d="M10 0v32" stroke="var(--blue-branch)" stroke-width="2"/><path d="M10 16Q28 16 28 32" stroke="var(--leaf)" stroke-width="2" fill="none"/><circle cx="10" cy="16" r="4" fill="var(--blue-branch)"/></svg>合并分支 feature/search 到 main<time>c7e91b4</time></div>
+ <div class="commit"><svg viewBox="0 0 40 32"><path d="M10 0v32" stroke="var(--blue-branch)" stroke-width="2"/><path d="M28 0v32" stroke="var(--leaf)" stroke-width="2"/><circle cx="28" cy="16" r="4" fill="var(--leaf)"/></svg>增加最近打开的仓库记录<time>d4b6e80</time></div>
+ <div class="bottom"><div class="details">
+ <div class="m-title"><b>变更文件 · 4</b><code>8f3a2c1</code></div>
+ <div class="file chosen">browser.rs <b>M</b></div><div class="file">chrome.rs <b>M</b></div><div class="file">search.rs <b>A</b></div><div class="file">README.md <b>M</b></div>
+ </div><div>
+ <div class="diff-head">src/ui/browser.rs <b>+8</b><b>−2</b></div>
+ <div class="line">  let keyword =</div><div class="line sub">− query.to_lowercase();</div><div class="line add">+ query.trim().to_lowercase();</div><div class="line add">+ if keyword.is_empty() {</div><div class="line add">+     return repos.to_vec();</div>
+ </div></div>
+ </div>
+ <div class="mainpane" id="demo-work" hidden>
+ <div class="mock-head"><span>全部文件 ⌄</span><span>搜索文件</span></div>
+ <div class="filearea"><div class="details">
+ <div class="mock-head">已暂存 · 1</div><div class="file">history_header.rs <b>−</b></div>
+ <div class="mock-head">未暂存 · 2</div><div class="file chosen">files.rs <b>+</b></div><div class="file">shortcuts.md <b>+</b></div>
+ </div><div>
+ <div class="diff-head">src/ui/files.rs <b>+2</b><b>−0</b></div>
+ <div class="line">  fn refresh(&amp;mut self) {</div><div class="line add">+   self.files.clear();</div><div class="line add">+   self.layout.save();</div><div class="line">    self.rebuild();</div><div class="line">  }</div>
+ </div></div>
+ <div class="entry"><div>调整历史记录的表头布局</div><p><span>提交后立即推送到 origin/main</span><em>提交 (1)</em></p></div>
+ </div>
+ </div>
+ <div class="mockfoot"><span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#branch"/></svg> main　·　Git　↑ 2 待推送</span><span><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#terminal"/></svg> 命令历史</span></div>
+ </div>
+</div>
+<figcaption>
+<div class="preview-tools">
+ <div class="switch" role="group" aria-label="示意图外观"><button type="button" data-theme="light" aria-pressed="true">浅色</button><button type="button" data-theme="dark" aria-pressed="false">深色</button></div>
+ <select id="materialChoice" aria-label="示意图液态玻璃效果"><option value="normal">标准玻璃</option><option value="clear">透亮玻璃</option><option value="solid">降低透明度</option></select>
+</div>
+<span id="demo-label" aria-live="polite">图 1　历史记录示意。上方选中一条提交，下方左侧列出变更文件，右侧显示选中文件的差异。</span>图中仅节选部分控件与代码。要操作仓库，请<a href="./index.html" target="_blank" rel="noopener">打开交互原型</a>。
+</figcaption></figure>
+<p>切换到文件状态后，文件列表分成已暂存和未暂存两组，右侧继续显示差异。底部新增提交编辑区。只想核对本地改动时，也可以选择历史列表中的“未提交的更改”，保留上方的提交图。</p>
+<h3>分栏与窗口尺寸</h3>
+<p>以插件中的 <strong>1440 × 900</strong> 画板为对照，应用窗口为 1368 × 856。浏览器原型随窗口伸缩。下表是常规桌面宽度下的初始值，单位为 CSS 像素或所在区域的比例。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="默认分栏规格"><table class="wide">
+<caption>表 1　工作区的空间分配</caption>
+<thead><tr><th>区域</th><th>默认尺寸</th><th>布局与操作</th></tr></thead>
+<tbody>
+<tr><th>窗口与工具栏</th><td>44 + 66 px</td><td>第一行放窗口控制、标签、命令历史、外观和菜单。第二行按提交、同步、分支和仓库工具分组。窄窗可横向滚动工具栏。</td></tr>
+<tr><th>侧边栏</th><td>224 px</td><td>从工作区到分支、标签、远程仓库和贮藏。底部搜索框筛选引用。拖动右边界调整宽度。</td></tr>
+<tr><th>历史记录</th><td>主区高度的 54%</td><td>列出图谱、提交说明、作者、日期和提交 ID。表头保持可见。拖动底边为详情腾出空间。</td></tr>
+<tr><th>文件与差异</th><td>左 41% / 右 59%</td><td>左栏承载提交信息和文件名，右栏保留代码行号。历史详情占左栏高度的 44%，文件状态页的已暂存区默认占 46%。</td></tr>
+<tr><th>状态栏</th><td>29 px</td><td>左侧显示当前分支、仓库类型及待同步数量。右侧显示抓取时间、任务进度和命令历史。</td></tr>
+</tbody></table></div>
+<p class="note">窗口宽度不超过 840 px 时，侧边栏改为按需展开。不超过 650 px 时，文件列表和差异上下排列。窗口高度不超过 785 px 时，历史行高从 33 px 收紧到 29 px。</p>
+</section>
+
+
+<section id="material">
+<div class="number">02</div><h2>外观与组件</h2>
+<p>仓库标签、工具栏、侧栏和状态栏共享窗口底色。玻璃透出桌面色彩，帮助区分导航与工作内容。提交表、文件名和代码差异使用实色底，让整行文字与增删标记始终清楚。</p>
+<h3>液态玻璃与明暗外观</h3>
+<p>点击窗口右上角的外观按钮，可分别选择明暗主题和玻璃效果。默认跟随系统并采用标准玻璃。网页通过半透明色与背景模糊模拟材质，实际效果受浏览器支持程度影响。下列数值用于还原这一版网页原型，原生开发可参考 <a href="https://developer.apple.com/videos/play/wwdc2026/101/?time=378">Apple 在 WWDC26 对 Mac 窗口的说明</a>。</p>
+<dl class="terms">
+<dt>标准</dt><dd>浅色窗口底色为 <code>rgba(242,248,255,.72)</code>，深色为 <code>rgba(24,31,48,.80)</code>。背景模糊半径 30 px，适合在多彩壁纸上连续阅读。</dd>
+<dt>透亮</dt><dd>使用当前内容底色的 52% 不透明度，模糊半径 20 px。导航区域透出更多背景颜色。代码区不随之变透明。</dd>
+<dt>降低透明度</dt><dd>窗口、侧栏与工具栏使用实色底，模糊半径降为 0。若背景影响小字辨识，可优先切换到这一档。</dd>
+</dl>
+<div class="table-scroll" tabindex="0" role="region" aria-label="浅色和深色对照">
+<table class="spec wide"><caption>表 2　工作区颜色与语义</caption>
+<thead><tr><th>用途</th><th>浅色</th><th>深色</th><th>识别方式</th></tr></thead><tbody>
+<tr><th>主文字</th><td><span class="swatch" style="--color:var(--ink-light)"></span><code>#19212C</code></td><td><span class="swatch" style="--color:var(--ink-dark)"></span><code>#F3F5FB</code></td><td>提交说明、文件名与代码正文。</td></tr>
+<tr><th>内容底色</th><td><span class="swatch" style="--color:var(--surface-light)"></span><code>#FFFFFF</code></td><td><span class="swatch" style="--color:var(--surface-dark)"></span><code>#1C2027</code></td><td>承载长时间阅读的主面板。</td></tr>
+<tr><th>交互蓝</th><td><span class="swatch" style="--color:var(--blue-light)"></span><code>#006EE6</code></td><td><span class="swatch" style="--color:var(--blue-dark)"></span><code>#67B5FF</code></td><td>可点击引用、链接与键盘焦点。</td></tr>
+<tr><th>选中行</th><td><span class="swatch" style="--color:var(--wash)"></span><code>#DBEAFF</code></td><td><span class="swatch" style="--color:var(--wash-dark)"></span><code>#244673</code></td><td>整行着色，选中提交的节点内有圆点。</td></tr>
+<tr><th>新增行</th><td><span class="swatch" style="--color:var(--add-light)"></span><code>#E0F7E8</code></td><td><span class="swatch" style="--color:var(--add-dark)"></span><code>#163D30</code></td><td>保留新行号和 <code>+</code> 标记。</td></tr>
+<tr><th>删除行</th><td><span class="swatch" style="--color:var(--del-light)"></span><code>#FFE9EA</code></td><td><span class="swatch" style="--color:var(--del-dark)"></span><code>#49262E</code></td><td>保留旧行号和 <code>−</code> 标记。</td></tr>
+</tbody></table>
+</div>
+<h3>文字、控件与反馈</h3>
+<dl class="terms">
+<dt>文字层级</dt><dd>界面优先使用 macOS 系统字体和苹方。常规桌面列表以 13 px 为主，辅助信息及工具栏标签为 12 px，提交标题为 15 px，对话框标题为 17 px。代码优先使用 SF Mono，默认 12 px，可调到 9–36 px。</dd>
+<dt>选中与焦点</dt><dd>蓝色实底标识当前工作区，勾号标识检出的分支。历史选中行与分支是两种状态。查看较早提交时，当前工作分支不会随之改变。</dd>
+<dt>图标与间距</dt><dd>工具栏图标常规尺寸 21 px，侧栏导航为 17 px，引用图标为 15 px。图标按钮保留可访问名称。组间用细分隔线留出间距，数量徽标附着在所属图标上。</dd>
+<dt>菜单与弹窗</dt><dd>右键菜单只显示当前对象相关的操作。确认按钮位于右下角，危险操作用红色动作名强调。普通微交互约 150 ms，面板出现约 220 ms。系统要求减少动态效果时关闭过渡。</dd>
+</dl>
+</section>
+<section id="workflow">
+<div class="number">03</div><h2>核心操作流程</h2>
+<p>以下示例从首次打开的 <strong>Gitaa</strong> 标签开始。仓库状态只保存在当前页面中。刷新页面会重建示例数据，已保存在浏览器中的外观偏好可能保留。</p>
+<h3>查看一条提交的改动</h3>
+<div class="trail"><b>历史记录</b><span>→</span>选中提交<span>→</span>选择文件<span>→</span><b>核对差异</b></div>
+<p>点选 <code>8f3a2c1</code>，下方会列出 4 个变更文件。选择 <code>src/ui/browser.rs</code>，右侧可以看到搜索词增加了 <code>trim()</code> 处理。按住 <kbd>⌘</kbd> 再选另一条提交，可查看区间内涉及的文件。点击“结束对比”回到单条提交。</p>
+<p class="note">对比视图基于示例提交中的文件快照汇总。真实版本间的差异应以 Git 或 Mercurial 的计算结果为准。</p>
+<h3>从暂存到推送</h3>
+<ol class="steps">
+<li><div><strong>核对暂存范围</strong>按 <kbd>⌘1</kbd> 打开文件状态。初始示例里有 1 个已暂存文件和 2 个未暂存文件。双击 <code>files.rs</code> 或拖到上方列表，已暂存计数变为 2。</div></li>
+<li><div><strong>只提交需要的改动</strong>若要按行暂存，先在未暂存列表选择文本文件，再选带有加减号的行并右击。检查差异后按 <kbd>⌘K</kbd>，填写提交说明。通过“提交选项”修改作者、模板、签名或上次提交。</div></li>
+<li><div><strong>确认本地结果</strong>按 <kbd>⌘↩</kbd> 提交。历史顶部应出现新的提交记录，未选中的文件仍在工作区。暂存区为空且有更改时，提交前会询问是否包含全部文件。</div></li>
+<li><div><strong>核对远程目标</strong>按 <kbd>⌘P</kbd>，在推送窗口检查远程地址和勾选的分支。推送完成后检查底部同步状态，按 <kbd>⇧⌘L</kbd> 查看这次操作的记录。</div></li>
+</ol>
+<h3>合并分支与处理冲突</h3>
+<p>打开“合并”，将来源选为 <code>feature/search</code>，勾选“演示文件冲突”后确认。文件状态页会出现操作提示和标为 <code>U</code> 的冲突文件。点击“解决冲突”，比较双方内容并选择处理方式。</p>
+<p>标记解决后可以继续合并。若要改选另一侧，在继续前使用“操作 → 重新打开冲突”。需要放弃本次演示时，点击“终止”并确认，恢复合并前的文件状态。</p>
+<h3>切换仓库与版本控制系统</h3>
+<p>点击标签栏的加号，进入本地书签或远程列表。打开、添加和克隆分别对应选用已有书签、登记本地路径和从地址建立工作副本。首次打开未信任的工作副本会提示核对路径。</p>
+<p>切换到 <code>hg-demo</code> 可以体验 Mercurial。文件状态页使用“已选择”和“未选择”区分提交范围，工具栏显示“更新”“搁置”和“Hg Flow”。切到 <code>gitaa-web</code> 则可查看新增的图片文件及其原始尺寸。</p>
+</section>
+<section id="scope">
+<div class="number">04</div><h2>功能索引</h2>
+<p>右上角的操作菜单包含 Gitaa、文件、编辑、显示、仓库、操作、工具、窗口和帮助九组命令。下表按使用场景定位入口。部分操作会随仓库类型、所选对象和进行中的任务禁用。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="功能与入口对照"><table class="wide">
+<caption>表 3　入口、操作范围及原型反馈</caption>
+<thead><tr><th>场景</th><th>入口</th><th>可查看或操作的内容</th></tr></thead><tbody>
+<tr><th>仓库与书签</th><td>文件 / 新标签页</td><td>打开最近仓库、新建、添加、克隆、信任路径确认。搜索本地书签，右击改名、分组、排序或移除。标签页可移动、关闭其他或关闭右侧。</td></tr>
+<tr><th>搜索与定位</th><td>显示 / 搜索</td><td>按提交说明、作者、路径或 Git 代码变化筛选。按名称或 ID 跳转。可切换日期与拓扑顺序、显示远程分支、调整列宽。</td></tr>
+<tr><th>历史与版本</th><td>右击提交</td><td>检出、建分支、加标签、比较、统计、浏览文件树、验证签名、复制 ID、拣选、反向提交、重置、补丁与归档。</td></tr>
+<tr><th>文件与差异</th><td>操作 / 文件右键</td><td>暂存和取消暂存、整块或逐行处理、忽略、停止跟踪、丢弃、还原、导出、快速查看、文件历史和逐行追溯。齿轮菜单控制换行、空白、字号与上下文。</td></tr>
+<tr><th>分支与引用</th><td>侧栏 / 仓库</td><td>单击筛选历史，双击本地分支进入检出窗口。通过右键跟踪、重命名、合并、变基或删除。标签可选本地及远程删除。贮藏支持查看、应用、弹出和移除。</td></tr>
+<tr><th>同步与协作</th><td>拉取、推送、抓取 / 工具</td><td>管理远程地址和跟踪分支，选择推送目标、抓取标签、拉取策略。配置托管账户，演示新建远程仓库、创建和查看拉取请求。</td></tr>
+<tr><th>历史改写</th><td>仓库 → 交互式变基</td><td>选择基底、移动提交、编辑说明，设置 pick、reword、edit、squash、fixup 或 drop。选择 edit 可演示暂停与恢复。</td></tr>
+<tr><th>高级工具</th><td>工具</td><td>Git Flow、Git LFS、子模块、子树、工作树、归档和二分查找。支持配置自定义操作、查看参数展开结果和指定快捷键。</td></tr>
+<tr><th>Mercurial</th><td>hg-demo → 工具</td><td>传入与传出更改、书签、搁置与恢复、分支、移植与反做、路径、阶段、签名等选项。Git 专属操作随仓库类型禁用。</td></tr>
+<tr><th>配置与诊断</th><td>Gitaa / 仓库 / 帮助</td><td>区分应用偏好、Git 全局设置和仓库设置。包含网络、外部程序、SSH 与 OpenPGP 签名、工作区诊断和命令历史入口。</td></tr>
+<tr><th>系统交互</th><td>编辑 / 窗口 / 工具栏</td><td>文本编辑、复制、窗口最小化和展开。访达、终端、远程网站、外部差异与合并工具展示调用目标。</td></tr>
+</tbody></table></div>
+<p class="note">原型用于评审界面和状态变化。外部工具、授权、签名、真实仓库命令及归档导出均为模拟。高级操作的部分选项只展示参数或结果提示。请勿输入真实令牌、密钥或敏感仓库地址。</p>
+</section>
+<section id="keys">
+<div class="number">05</div><h2>快捷键与手势</h2>
+<p>键位沿用 Gitaa 的 macOS 菜单。浏览器或系统可能优先接管新建标签、关闭窗口、刷新和打印等组合键。遇到冲突时，改用窗口内的工具栏和右上角操作菜单。</p>
+<dl class="keylist"><div><dt>新建标签页</dt><dd><kbd>⌘T</kbd></dd></div>
+<div><dt>打开仓库</dt><dd><kbd>⌘O</kbd></dd></div>
+<div><dt>克隆仓库</dt><dd><kbd>⇧⌘O</kbd></dd></div>
+<div><dt>新建仓库</dt><dd><kbd>⌘N</kbd></dd></div>
+<div><dt>关闭标签页</dt><dd><kbd>⌘W</kbd></dd></div>
+<div><dt>上一个 / 下一个标签页</dt><dd><kbd>⇧⌘[</kbd> <kbd>⇧⌘]</kbd></dd></div>
+<div><dt>文件状态</dt><dd><kbd>⌘1</kbd></dd></div>
+<div><dt>历史记录</dt><dd><kbd>⌘2</kbd></dd></div>
+<div><dt>搜索提交</dt><dd><kbd>⌘3</kbd> <kbd>⌘F</kbd></dd></div>
+<div><dt>跳转到提交</dt><dd><kbd>⌘J</kbd></dd></div>
+<div><dt>显示或隐藏侧边栏</dt><dd><kbd>⌥⌘S</kbd></dd></div>
+<div><dt>复制提交 ID</dt><dd><kbd>⇧⌘C</kbd></dd></div>
+<div><dt>切换暂存状态</dt><dd><kbd>⌘S</kbd></dd></div>
+<div><dt>准备提交</dt><dd><kbd>⌘K</kbd></dd></div>
+<div><dt>提交当前更改</dt><dd><kbd>⌘↩</kbd></dd></div>
+<div><dt>推送</dt><dd><kbd>⌘P</kbd></dd></div>
+<div><dt>拉取</dt><dd><kbd>⇧⌘P</kbd></dd></div>
+<div><dt>抓取</dt><dd><kbd>⇧⌘F</kbd></dd></div>
+<div><dt>管理分支</dt><dd><kbd>⌘B</kbd></dd></div>
+<div><dt>合并</dt><dd><kbd>⇧⌘M</kbd></dd></div>
+<div><dt>贮藏</dt><dd><kbd>⇧⌘S</kbd></dd></div>
+<div><dt>外部合并工具</dt><dd><kbd>⌘D</kbd></dd></div>
+<div><dt>刷新</dt><dd><kbd>⌘R</kbd></dd></div>
+<div><dt>命令历史</dt><dd><kbd>⇧⌘L</kbd></dd></div>
+<div><dt>应用设置</dt><dd><kbd>⌘,</kbd></dd></div>
+<div><dt>最小化</dt><dd><kbd>⌘M</kbd></dd></div></dl>
+<h3>鼠标与键盘选择</h3>
+<dl class="terms">
+<dt>提交与文件</dt><dd>上下方向键在获得焦点的行之间移动。按住 <kbd>⌘</kbd> 点选另一条提交进行对比。双击文件默认切换暂存状态，也可在设置中改为在编辑器中打开。</dd>
+<dt>代码差异</dt><dd>单击选行，按住 <kbd>⇧</kbd> 扩展连续范围，按住 <kbd>⌘</kbd> 增减单行。右击所选行处理更改。按 <kbd>Esc</kbd> 可退出放大、结束对比或清除选择。</dd>
+<dt>分隔线</dt><dd>拖动分隔线改变面板比例，双击恢复默认。分隔线获得焦点时，可用对应方向键微调。表头分隔线可单独调节列宽。</dd>
+<dt>菜单与对话框</dt><dd>使用 <kbd>Tab</kbd> 移动焦点，方向键浏览菜单，<kbd>Esc</kbd> 关闭。危险操作需要显式确认。可用“帮助 → 使用帮助”按菜单组查找命令。</dd>
+</dl>
+</section>
+<section id="recovery">
+<div class="number">06</div><h2>异常与恢复</h2>
+<p>操作失败时，先确认哪些状态已经改变，再选择恢复动作。尤其要分清本地提交成功和远程推送成功。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="异常处理"><table class="wide">
+<caption>表 4　常见情形与下一步</caption>
+<thead><tr><th>情形</th><th>可见反馈</th><th>恢复方式</th></tr></thead><tbody>
+<tr><th>没有搜索结果</th><td>历史列表提示没有匹配的提交。</td><td>清除筛选，检查搜索字段、分支范围与文件路径。</td></tr>
+<tr><th>无法逐行操作</th><td>差异块按钮禁用，或仅显示图片预览。</td><td>在 Git 文本差异里关闭“忽略空白更改”，再选择变更行。二进制文件及 Mercurial 使用整文件操作。</td></tr>
+<tr><th>未填写提交说明</th><td>提示填写说明，焦点回到输入区。</td><td>输入说明或使用提交模板，再核对暂存范围。</td></tr>
+<tr><th>推送失败</th><td>提示远程地址不可用，本地提交仍在历史中。</td><td>可把示例远程获取地址改为 <code>https://example.org/offline</code> 复现。将地址改回 <code>https://example.org/team/Gitaa.git</code> 后重新推送，无需重复提交。</td></tr>
+<tr><th>合并暂停</th><td>状态区标明进行中的操作，冲突文件带 <code>U</code>。</td><td>逐项解决后继续。处理方式有误可重开冲突，放弃时选择终止并确认。</td></tr>
+<tr><th>授权被拒绝</th><td>托管账户窗口显示拒绝访问或连接失败。</td><td>在授权状态中切换到“模拟授权成功”，填写账户名称并保存。该流程不访问真实服务。</td></tr>
+<tr><th>误关应用窗口</th><td>页面只保留“打开 Gitaa”按钮。</td><td>点击按钮恢复本次会话。直接刷新浏览器会重建示例仓库。</td></tr>
+</tbody></table></div>
+</section>
+
+
+<section id="handoff">
+<div class="number">07</div><h2>交付与 Figma</h2>
+<p>移交时复制整个 <code>docs/design/</code> 目录。浏览器原型适合体验连续操作和动态数据，Figma 画面适合调整布局、文字、图层与点击连线。两者使用同一版设计，编辑其中一份不会自动更新另一份。</p>
+<h3>在浏览器中打开</h3>
+<p>直接打开 <a href="./index.html"><code>index.html</code></a> 即可进入工作区。页面依赖同级脚本、样式和 <code>assets/</code> 目录，无需启动 Gitaa 或连接仓库。若页面只显示背景，请先确认整套文件已复制且浏览器允许加载本地脚本。</p>
+<h3>将画面导入 Figma</h3>
+<ol class="steps">
+<li><div><strong>准备开发插件</strong>把 <a href="./figma/manifest.json"><code>figma/manifest.json</code></a> 与 <a href="./figma/code.js"><code>figma/code.js</code></a> 放在同一目录。清单指向相邻的脚本文件。</div></li>
+<li><div><strong>导入清单</strong>在 Figma 桌面端打开可编辑的设计文件。从左上角主菜单进入 <span lang="en">Plugins → Development → Import new plugin from manifest…</span>，选中 <code>manifest.json</code>。菜单位置可参照 <a href="https://help.figma.com/hc/en-us/articles/360042786733-Create-a-classic-plugin-for-development">Figma 官方开发插件指南</a>。</div></li>
+<li><div><strong>运行插件</strong>在开发插件列表选择“Gitaa · macOS 27 交互原型”。脚本会新建 <code>Gitaa · macOS 27</code> 页面，并将视口定位到“01 历史记录”。重复运行会再建一页，原有修改会留在原页。</div></li>
+<li><div><strong>从首帧演示</strong>选中“01 历史记录”开始演示。点击侧栏“文件状态”，在未暂存区选取 <code>files.rs</code>，再点击提交和推送。需要自由输入、拖放、右击或多选时，使用 HTML 原型。</div></li>
+</ol>
+<p class="note">插件按本机可用字体选择苹方或替代字体，字体差异可能影响换行。若清单可导入但运行失败，请检查两个插件文件是否齐全、文件是否可编辑，以及 Figma 是否能加载所需字体。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Figma 画面索引">
+<table><caption>表 5　20 个关键画面，按画板编号排列</caption>
+<thead><tr><th>编号</th><th>画面</th></tr></thead>
+<tbody>
+<tr><th>01–04</th><td>历史记录、查看提交、对比版本、搜索提交</td></tr>
+<tr><th>05–08</th><td>文件状态、暂存文件、提交完成、推送</td></tr>
+<tr><th>09–12</th><td>同步完成、创建分支、合并分支、解决冲突</td></tr>
+<tr><th>13–16</th><td>本地仓库、远程仓库、克隆仓库、Mercurial</td></tr>
+<tr><th>17–20</th><td>仓库设置、操作菜单、深色外观、Git Flow</td></tr>
+</tbody></table></div>
+<h3>开发文件分工</h3>
+<dl class="terms">
+<dt>入口与样式</dt><dd><code>index.html</code> 定义窗口骨架和基础样式。<code>workspace.css</code> 控制主题、布局和代码差异。<code>panels.css</code> 控制菜单、弹窗、仓库浏览器以及窄窗口适配。</dd>
+<dt>数据与展示</dt><dd><code>model.js</code> 保存图标、示例提交和文件片段。<code>workspace.js</code> 负责仓库状态、提交图、文件列表与代码差异。</dd>
+<dt>命令与交互</dt><dd><code>menus.js</code> 定义命令菜单、表单和仓库浏览。<code>operations.js</code> 处理提交、同步和分支流程。<code>tools.js</code> 提供高级工具及设置。<code>events.js</code> 连接按键、点击、拖放与分隔线。</dd>
+<dt>资源与文档</dt><dd><code>assets/Gitaa.png</code> 是项目应用图标，来源记录见 <a href="./assets/credits.json"><code>assets/credits.json</code></a>。当前说明保存在 <a href="./design.html"><code>design.html</code></a>，可在浏览器中直接阅读或打印。</dd>
+</dl>
+</section>
+<footer class="references">
+<h2>设计依据</h2>
+<ul>
+<li>功能与布局依据 Gitaa 项目中的 <code>README.md</code>、<code>docs/verification.md</code>、<code>resources/Help.txt</code> 及 <code>src/ui/</code> 下的菜单与工作区实现。交互示例及尺寸取自本目录的第一版原型。</li>
+<li>窗口、菜单和键盘设计参考 <a href="https://developer.apple.com/design/human-interface-guidelines/designing-for-macos/">Apple《Designing for macOS》</a>。文中的布局比例与网页材质参数是本项目的设计取值。</li>
+<li>插件结构及点击连线参见 Figma 的 <a href="https://developers.figma.com/docs/plugins/manifest/">Plugin Manifest</a> 和 <a href="https://developers.figma.com/docs/plugins/api/properties/nodes-reactions/">Reactions</a> 文档。画面编号以随附插件脚本为准。</li>
+</ul>
+</footer>
+</article></main></div>
+<script>
+(function(){
+ const sample=document.getElementById('sample')
+ const caption=document.getElementById('demo-label')
+ const sideLinks=Array.from(document.querySelectorAll('aside nav a'))
+ const chapters=sideLinks.map(link=>document.querySelector(link.hash))
+ function activate(button){
+  for(const item of button.parentElement.querySelectorAll('button'))item.setAttribute('aria-pressed',String(item===button))
+ }
+ for(const button of document.querySelectorAll('button[data-view]')){
+  button.addEventListener('click',()=>{
+   activate(button)
+   const work=button.dataset.view==='work'
+   document.getElementById('demo-work').hidden=!work
+   document.getElementById('demo-log').hidden=work
+   document.getElementById('side-work').classList.toggle('active',work)
+   document.getElementById('side-log').classList.toggle('active',!work)
+   caption.textContent=work?'图 1　文件状态示意。左侧区分已暂存和未暂存，右侧核对所选文件的变更，底部填写提交说明。':'图 1　历史记录示意。上方选中一条提交，下方左侧列出变更文件，右侧显示选中文件的差异。'
+  })
+ }
+ function switchTheme(button){activate(button);sample.dataset.theme=button.dataset.theme}
+ for(const button of document.querySelectorAll('button[data-theme]'))button.addEventListener('click',()=>switchTheme(button))
+ if(window.matchMedia('(prefers-color-scheme:dark)').matches)switchTheme(document.querySelector('button[data-theme=dark]'))
+ const material=document.getElementById('materialChoice')
+ material.addEventListener('change',()=>sample.dataset.material=material.value)
+ if(window.matchMedia('(prefers-reduced-transparency:reduce)').matches){material.value='solid';sample.dataset.material='solid'}
+ let pending=false
+ function current(){
+  let n=0
+  for(let i=0;i<chapters.length;i++)if(chapters[i].getBoundingClientRect().top<135)n=i
+  if(window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-10)n=chapters.length-1
+  sideLinks.forEach((link,i)=>i===n?link.setAttribute('aria-current','location'):link.removeAttribute('aria-current'))
+  pending=false
+ }
+ function queue(){if(!pending){pending=true;requestAnimationFrame(current)}}
+ window.addEventListener('scroll',queue,{passive:true})
+ window.addEventListener('resize',queue)
+ current()
+})()
+</script>
+</body>
+</html>

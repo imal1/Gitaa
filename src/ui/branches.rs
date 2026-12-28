@@ -560,16 +560,13 @@ pub fn edit_git_file(path: &Path, sequence: bool) -> Result<()> {
 
 impl App {
     fn manage_branches(&mut self, arg: &str, target: &str) -> Result<()> {
-        let mut p = self.pal;
-        if !p.dark {
-            p.bar = 0xf0f0f0;
-        }
+        let p = self.pal;
         let s = &self.s.snapshot;
         let bare = self.repo()?.bare;
         let mut d = Dialog::wide(p, 600.);
         d.position_actions(rect(406., 180., 102., 24.), rect(513., 180., 70., 24.));
         let root = d.container();
-        let bar = child(&root, rect(9., 9., 582., 20.), if p.dark { p.line } else { 0xd4d4d4 }, 0);
+        let bar = child(&root, rect(9., 9., 582., 20.), p.soft, 0);
         let heading = text(&bar, rect(0., 1., 582., 19.), "分支", 12., p.fg, true);
         set!(heading,setAlignment:1isize);
         let tabs = new_view!(NSSegmentedControl, rect(168., 31., 265., 43.));
@@ -589,7 +586,7 @@ impl App {
         tabs.action("dialog.branchMode");
         root.add(&tabs);
         d.at("branchMode".into(), tabs.clone());
-        let border = child(&root, rect(9., 72., 582., 139.), if p.dark { p.line } else { 0xacacac }, 0);
+        let border = child(&root, rect(9., 72., 582., 139.), p.line, 0);
         let create = child(&border, rect(1., 1., 580., 137.), p.paper, 0);
         let remove = child(&border, rect(1., 1., 580., 211.), p.paper, 0);
         set!(remove,setHidden:true);

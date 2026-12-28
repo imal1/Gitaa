@@ -220,4 +220,5 @@ mod services;
 #[cfg(test)]
 #[path = "../../tests/appkit/driver.rs"]
 mod testing;
+mod update;
 mod watch;

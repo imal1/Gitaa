@@ -109,6 +109,7 @@ pub struct Session {
     pub filter: String,
     pub file_filter: usize,
     pub sort: usize,
+    pub full_diff: bool,
     pub nav_filter: String,
     pub collapsed: HashSet<String>,
     pub initialized: bool,
@@ -250,6 +251,7 @@ pub struct App {
     pub ticks: u32,
     pub tab_offset: usize,
     pub new_tab: bool,
+    pub available_update: Option<gitaa::update::ReleaseInfo>,
 }
 impl App {
     pub fn new() -> Self {
@@ -260,7 +262,7 @@ impl App {
                 (Config::default(), false)
             }
         };
-        let window = make_window("Gitaa", 1264., 842.);
+        let window = make_window("Gitaa", 1368., 856.);
         let now = Instant::now();
         let mut a = Self {
             window,
@@ -300,6 +302,7 @@ impl App {
             ticks: 0,
             tab_offset: 0,
             new_tab: true,
+            available_update: None,
         };
         a.cfg.open.retain(|p| p.is_dir());
         a.theme();
@@ -319,6 +322,12 @@ impl App {
             let _: bool = send!(a.window,setFrameAutosaveName:&*ns("GitaaMain"));
         }
         set!(a.window,makeKeyAndOrderFront:Option::<&AnyObject>::None);
+        if a.cfg.check_updates
+            && a.screen.is_none()
+            && std::env::var_os("GITAA_TEST_SCENARIO").is_none()
+        {
+            let _ = a.check_for_updates(false);
+        }
         if a.screen.is_some()
             && let Ok(test) = std::env::var("GITAA_CAPTURE_VIEWS")
         {
@@ -358,7 +367,13 @@ impl App {
         set!(application,setAppearance:appearance.as_deref());
         let current: Obj = send!(application, effectiveAppearance);
         let name: Str = send!(current, name);
-        self.pal = Palette::new(name.to_string().contains("Dark"));
+        let material = Material::from_str(&self.cfg.material).effective(reduce_transparency());
+        self.pal = Palette::with_material(name.to_string().contains("Dark"), material);
+        apply_window_material(&self.window, material != Material::Solid, self.pal.bar);
+    }
+    pub fn log_row_height(&self) -> f64 {
+        let root: Obj = send!(self.window, contentView);
+        if root.h() <= 785. { 29. } else { 33. }
     }
     pub fn root(&self) -> PathBuf {
         self.repo.as_ref().map(|repo| repo.root.clone()).unwrap_or_else(std::env::temp_dir)
@@ -857,7 +872,8 @@ impl App {
                     {
                         let pos = table.origin();
                         let delta = index as f64 - previous as f64;
-                        self.s.scroll.insert("log".into(), (pos.x, (pos.y + delta * 19.).max(0.)));
+                        let row_h = self.log_row_height();
+                        self.s.scroll.insert("log".into(), (pos.x, (pos.y + delta * row_h).max(0.)));
                     }
                     self.s.log_start = start;
                     self.s.rows = Rc::default();
@@ -964,6 +980,8 @@ impl App {
                 }
             }
             Payload::Portrait(key, image) => self.portraits.insert(key, image),
+            Payload::Update(manual, outcome) => self.handle_update_result(manual, outcome)?,
+            Payload::UpdateDownloaded(path, bytes) => self.update_downloaded(path, bytes),
             Payload::GlobalGit(source) => self.global_git(source)?,
             Payload::SigningKeys(keys) => self.choose_signer(keys)?,
             Payload::BookmarkWeb(urls) => {
@@ -1133,10 +1151,11 @@ impl App {
     }
     pub fn tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
-        if self.ticks.is_multiple_of(30) && self.cfg.theme == "system" {
+        if self.ticks.is_multiple_of(30) {
             let dark = self.pal.dark;
+            let material = self.pal.material;
             self.theme();
-            if dark != self.pal.dark {
+            if dark != self.pal.dark || material != self.pal.material {
                 self.capture_fields();
                 self.needs_redraw = true
             }

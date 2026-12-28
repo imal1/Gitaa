@@ -99,6 +99,7 @@ pub fn install(cfg: &Config) {
         &app,
         &[
             ("关于 Gitaa", "about", ""),
+            ("检查更新…", "checkUpdate", ""),
             ("设置…", "settings", ","),
             ("Git 全局设置…", "globalGit", ""),
             ("外部工具…", "tools", ""),
@@ -160,6 +161,10 @@ pub fn install(cfg: &Config) {
             ("跟随系统", "theme:system", ""),
             ("浅色", "theme:light", ""),
             ("深色", "theme:dark", ""),
+            ("-", "", ""),
+            ("标准玻璃", "glass:standard", ""),
+            ("透亮玻璃", "glass:clear", ""),
+            ("降低透明度", "glass:solid", ""),
         ],
     );
     let repo = submenu(&main, "仓库");
@@ -263,8 +268,10 @@ impl App {
         match cmd {
             "" | "about" | "quit" | "home" | "open" | "clone" | "add" | "create" | "open_path"
             | "settings" | "globalGit" | "networkSettings" | "tools" | "commands" | "help"
-            | "gitDocs" | "diagnose" | "installGuide" | "theme" | "accounts" | "newRemote"
-            | "custom" | "ssh" => return true,
+            | "gitDocs" | "diagnose" | "installGuide" | "theme" | "glass" | "appearance"
+            | "checkUpdate" | "showUpdate" | "accounts" | "newRemote" | "custom" | "ssh" => {
+                return true;
+            }
             "copy" => return self.copy_selection().is_some(),
             "refresh" => return self.repo.is_some() || self.page == Page::Remote,
             "closeTab" => return !self.cfg.open.is_empty(),
@@ -285,7 +292,8 @@ impl App {
             }
             "verifyCommit" => s.inspecting() && s.revision.len() == 1 && s.selected_commit().is_some(),
             "status" | "prepareCommit" => !repo.bare,
-            "search" | "history" | "columnSettings" | "toggleSidebar" | "finder" | "terminal" => true,
+            "search" | "history" | "columnSettings" | "toggleSidebar" | "expand" | "finder"
+            | "terminal" => true,
             "web" | "pr" | "prs" => {
                 ready && (!s.snapshot.remotes.is_empty() || !self.cfg.accounts.is_empty())
             }

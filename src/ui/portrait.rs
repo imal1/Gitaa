@@ -97,6 +97,12 @@ impl App {
                     let view = new_view!(NSImageView, r);
                     set!(view,setImageScaling:3usize);
                     set!(view,setImage:&**photo);
+                    set!(view,setWantsLayer:true);
+                    let layer: Option<Obj> = send!(view, layer);
+                    if let Some(layer) = layer {
+                        set!(layer, setCornerRadius: r.size.width.min(r.size.height) / 2.);
+                        set!(layer, setMasksToBounds: true);
+                    }
                     set!(view,setAccessibilityLabel:&*ns(name));
                     return view;
                 }

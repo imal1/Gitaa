@@ -158,13 +158,15 @@ pub fn button(parent: &Obj, r: Rect, title: &str, cmd: &str) -> Obj {
     let b = new_view!(NSButton, r);
     b.action(cmd);
     set!(b,setTitle:&*ns(title));
-    set!(b,setBezelStyle:2usize);
+    set!(b,setBezelStyle:1usize);
     let label = match cmd {
         "messages" => "最近的提交说明",
         "diffOptions" => "差异显示选项",
         "fileMenu" => "所选文件操作",
         "commitOptions" => "提交选项",
-        "appmenu" => "应用菜单",
+        "appmenu" => "操作菜单",
+        "appearance" => "外观与透明度",
+        "expand" => "放大差异",
         "browse" => "浏览目录",
         _ => title,
     };
@@ -248,6 +250,32 @@ pub fn scroll(parent: &Obj, r: Rect, bg: u32, horiz: bool) -> Obj {
     s.bg(bg);
     parent.add(&s);
     s
+}
+pub fn transparent_scroll(parent: &Obj, r: Rect, horiz: bool) -> Obj {
+    let s = new_view!(NSScrollView, r);
+    set!(s,setBorderType:0usize);
+    set!(s,setHasVerticalScroller:true);
+    set!(s,setHasHorizontalScroller:horiz);
+    set!(s,setAutohidesScrollers:true);
+    set!(s,setDrawsBackground:false);
+    let clip: Obj = send!(s, contentView);
+    set!(clip,setDrawsBackground:false);
+    parent.add(&s);
+    s
+}
+pub fn reduce_transparency() -> bool {
+    let ws: Obj = unsafe { msg_send![class!(NSWorkspace), sharedWorkspace] };
+    send!(ws, accessibilityDisplayShouldReduceTransparency)
+}
+pub fn apply_window_material(win: &Obj, glass: bool, solid_bg: u32) {
+    if glass {
+        set!(win, setOpaque: false);
+        let clear: Color = unsafe { msg_send![class!(NSColor), clearColor] };
+        set!(win, setBackgroundColor: &*clear);
+    } else {
+        set!(win, setOpaque: true);
+        set!(win, setBackgroundColor: &*color(solid_bg));
+    }
 }
 pub fn editor(
     parent: &Obj,
@@ -376,10 +404,21 @@ pub fn confirm(title: &str, msg: &str, button: &str) -> bool {
 pub fn make_window(title: &str, w: f64, h: f64) -> Obj {
     let win: Obj = unsafe {
         let a: Allocated<AnyObject> = msg_send![class!(NSWindow), alloc];
-        msg_send![a,initWithContentRect:rect(0.,0.,w,h), styleMask:15usize, backing:2usize, defer:false]
+        // Titled | Closable | Miniaturizable | Resizable | FullSizeContentView
+        msg_send![a,initWithContentRect:rect(0.,0.,w,h), styleMask:32783usize, backing:2usize, defer:false]
     };
     set!(win,setReleasedWhenClosed:false);
     set!(win,setTitle:&*ns(title));
+    set!(win,setTitleVisibility:1isize);
+    set!(win,setTitlebarAppearsTransparent:true);
+    set!(win,setMovableByWindowBackground:false);
+    let toolbar: Obj = unsafe {
+        let a: Allocated<AnyObject> = msg_send![class!(NSToolbar), alloc];
+        msg_send![a,initWithIdentifier:&*ns("GitaaTitlebar")]
+    };
+    set!(win,setToolbar:&*toolbar);
+    set!(win,setToolbarStyle:4isize);
+    set!(win,setTitlebarSeparatorStyle:0isize);
     set!(win,setContentMinSize:size(925.,595.));
     set!(win,setDelegate:&*target());
     set!(win, center);
