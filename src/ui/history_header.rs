@@ -87,7 +87,7 @@ define_class!(
             let r=self.bounds();
             let h=r.size.height;
             let p=self.ivars().colors;
-            fill(r,p.bar);
+            fill_alpha(r,p.bar,p.content_opacity());
             let ends=self.ivars().layout.get().positions(r.size.width);
             let mut x=0.;
             for (idx,(end,label))in ends.into_iter().zip(["图谱","提交说明","作者","日期","提交 ID"]).enumerate(){

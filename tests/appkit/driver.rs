@@ -260,6 +260,64 @@ fn shot(view: &Obj, name: &str) {
         fail("rendering failed")
     }
 }
+fn check_backdrop(app: &App, material: &str) {
+    // cacheDisplayInRect omits the scene behind the window. Check the live
+    // window and the bottom view, not a temporary glass notification.
+    let root: Obj = send!(app.window, contentView);
+    let children: Obj = send!(root, subviews);
+    let backdrop: Obj = send!(children, firstObject);
+    let opaque: bool = send!(app.window, isOpaque);
+    let bg: Color = send!(app.window, backgroundColor);
+    let solid = material == "solid" || (material == "standard" && reduce_transparency());
+    let alpha = if solid { 1. } else { 0. };
+    if opaque != solid || bg.alphaComponent() != alpha {
+        fail("window opacity does not match its material")
+    }
+    if backdrop.bounds().size != root.bounds().size {
+        fail("backdrop does not cover the window")
+    }
+    if let Some(cls) = objc2::runtime::AnyClass::get(c"NSGlassEffectView") {
+        let glass: bool = send!(backdrop, isKindOfClass: cls);
+        if glass == solid {
+            fail("unexpected window glass effect")
+        }
+        if glass {
+            let style: isize = send!(backdrop, style);
+            let expected = if material == "clear" { 1 } else { 0 };
+            if style != expected {
+                fail("wrong window glass style")
+            }
+        }
+    } else if !solid {
+        let effect: bool = send!(backdrop, isKindOfClass: objc2::class!(NSVisualEffectView));
+        if !effect {
+            fail("missing fallback visual effect")
+        }
+        let mode: isize = send!(backdrop, blendingMode);
+        if mode != 0 {
+            fail("missing behind-window effect")
+        }
+    }
+    if !solid {
+        for (key, table) in &app.layout.tables {
+            let clip: Obj = send!(table.scroll, contentView);
+            let scroll_bg: bool = send!(table.scroll, drawsBackground);
+            let clip_bg: bool = send!(clip, drawsBackground);
+            let color: Color = send!(table.view, backgroundColor);
+            if scroll_bg || clip_bg || color.alphaComponent() != 0. {
+                fail(&format!("{key} obscures the window glass"))
+            }
+        }
+        for key in ["description", "draft"] {
+            if let Some(view) = app.layout.get(key) {
+                let draws: bool = send!(view, drawsBackground);
+                if draws {
+                    fail(&format!("{key} obscures the window glass"))
+                }
+            }
+        }
+    }
+}
 fn coords(view: &Obj, root: &Obj) -> Value {
     let r: Rect = send!(view,convertRect:view.bounds(),toView:&**root);
     json!([r.origin.x, r.origin.y, r.size.width, r.size.height])
@@ -627,6 +685,9 @@ pub fn drive(app: &mut App) -> bool {
     }
     if let Some(cmd) = step.as_str().or(step["cmd"].as_str()) {
         app.handle(cmd)
+    }
+    if let Some(material) = step["checkBackdrop"].as_str() {
+        check_backdrop(app, material);
     }
     if let Some(name) = step["capture"].as_str() {
         let root: Obj = send!(app.window, contentView);

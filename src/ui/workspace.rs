@@ -11,7 +11,7 @@ impl App {
     pub fn workspace(&mut self, parent: &Obj) {
         let p = self.pal;
         let main = if self.cfg.splits.contains_key("hide-sidebar") {
-            child(parent, parent.bounds(), p.paper, FILL)
+            p.surface(parent, parent.bounds(), p.paper, FILL)
         } else {
             let ratio = self.fraction("sidebar", 224. / 1368.);
             let (left, right) = self.layout.split_glass(parent, parent.bounds(), "sidebar", ratio, p);
@@ -24,7 +24,7 @@ impl App {
         }
         if self.page.history() {
             let ratio = self.fraction("log", 0.54);
-            let (top, bottom) = self.layout.split(&main, main.bounds(), "log", false, ratio, p.paper);
+            let (top, bottom) = self.layout.split(&main, main.bounds(), "log", false, ratio);
             self.log_view(&top);
             if self.s.work_row { self.work_files(&bottom, false) } else { self.revision_files(&bottom) }
         } else {
@@ -404,7 +404,7 @@ impl App {
     fn log_view(&mut self, top: &Obj) {
         let p = self.pal;
         let bar_h = if self.log_row_height() <= 29. { 36. } else { 40. };
-        let bar = child(top, rect(0., 0., top.w(), bar_h), p.paper, FLEX_W);
+        let bar = p.surface(top, rect(0., 0., top.w(), bar_h), p.paper, FLEX_W);
         let cy = ((bar_h - 24.) / 2.).round();
         let query = &self.s.query;
         let deep = self.s.log_start > 0;
@@ -534,12 +534,11 @@ impl App {
             Rc::new(std::cell::Cell::new(super::history_header::Columns::stored(&rows, &self.cfg)));
         let row_h = self.log_row_height();
         let head_h = 27.;
-        let t = Table::new(
+        let t = Table::new_transparent(
             top,
             rect(0., bar_h + head_h, top.w(), (top.h() - bar_h - head_h).max(40.)),
             "log",
             row_h,
-            p.paper,
             false,
             true,
         );
@@ -592,9 +591,9 @@ impl App {
             move |i, r, on| {
                 let h = r.size.height;
                 if on {
-                    fill(r, p.select)
+                    p.highlight(r, p.select)
                 } else if i % 2 == 1 && i < count {
-                    fill(r, p.row_alt())
+                    fill_alpha(r, p.row_alt(), p.content_opacity())
                 }
                 if i == count {
                     print(r, "载入更多提交…", &font(12.5, false), p.blue, 1);

@@ -70,7 +70,6 @@ impl Layout {
         key: &str,
         vertical: bool,
         ratio: f64,
-        bg: u32,
     ) -> (Obj, Obj) {
         let split = new_view!(NSSplitView, r);
         set!(split,setVertical:vertical);
@@ -97,8 +96,8 @@ impl Layout {
         } else {
             rect(0., pos + 1., w, h - pos - 1.)
         };
-        let a = panel(first, bg);
-        let b = panel(second, bg);
+        let a = clear_panel(first);
+        let b = clear_panel(second);
         split.add(&a);
         split.add(&b);
         parent.add(&split);
@@ -133,7 +132,7 @@ impl Layout {
         } else {
             tinted_panel(first, rgb, a_alpha)
         };
-        let b = panel(second, p.paper);
+        let b = tinted_panel(second, p.paper, p.content_opacity());
         split.add(&a);
         split.add(&b);
         parent.add(&split);

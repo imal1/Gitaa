@@ -164,15 +164,17 @@ fn syntax_attributed(code: &str, face: &Font, p: Palette) -> Obj {
     attr
 }
 
-fn draw_syntax_line(r: Rect, code: &str, face: &Font, p: Palette, wrap: bool, line_h: f64) {
-    if r.size.width < 1. || r.size.height < 1. || code.is_empty() {
+fn draw_syntax_line(r: Rect, code: &str, face: &Font, p: Palette, wrap: bool, line_h: f64, left: f64) {
+    // Clip scrolled text before the translucent, pinned line numbers and sign.
+    let clip = rect(r.origin.x + left, r.origin.y, r.size.width - left, r.size.height);
+    if clip.size.width < 1. || clip.size.height < 1. || code.is_empty() {
         return;
     }
     let attr = syntax_attributed(code, face, p);
     let dim: NSSize = send!(attr, size);
     unsafe {
         let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
-        let _: () = msg_send![class!(NSBezierPath), clipRect: r];
+        let _: () = msg_send![class!(NSBezierPath), clipRect: clip];
         if wrap && r.size.height > line_h {
             let _: () = msg_send![&*attr, drawWithRect: r, options: 3usize, context: Option::<&AnyObject>::None];
         } else {
@@ -187,6 +189,12 @@ pub(super) fn hunk_button(right: f64, height: f64) -> Rect {
     rect(right - 102., 4., 86., (height - 8.).max(18.))
 }
 
+fn transparent_editor(scroll: &Obj, text: &Obj) {
+    set!(scroll, setDrawsBackground: false);
+    let clip: Obj = send!(scroll, contentView);
+    set!(clip, setDrawsBackground: false);
+    set!(text, setDrawsBackground: false);
+}
 fn file_kind_icon(path: &std::path::Path, r: Rect, p: Palette) {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     if matches!(ext, "rs" | "swift" | "ts" | "tsx" | "js" | "py" | "c" | "h" | "go") {
@@ -200,22 +208,10 @@ fn file_kind_icon(path: &std::path::Path, r: Rect, p: Palette) {
 impl App {
     pub fn revision_files(&mut self, parent: &Obj) {
         let p = self.pal;
-        let (left, right) = self.layout.split(
-            parent,
-            parent.bounds(),
-            "diff",
-            true,
-            self.fraction("diff", 0.41),
-            p.paper,
-        );
-        let (summary, files) = self.layout.split(
-            &left,
-            left.bounds(),
-            "details",
-            false,
-            self.fraction("details", 0.44),
-            p.paper,
-        );
+        let (left, right) =
+            self.layout.split(parent, parent.bounds(), "diff", true, self.fraction("diff", 0.41));
+        let (summary, files) =
+            self.layout.split(&left, left.bounds(), "details", false, self.fraction("details", 0.44));
         let (sc, tx) = editor(
             &summary,
             rect(8., 6., (summary.w() - 16.).max(40.), (summary.h() - 12.).max(30.)),
@@ -225,6 +221,7 @@ impl App {
             p.fg,
             p.paper,
         );
+        transparent_editor(&sc, &tx);
         sc.resize(FILL);
         set!(tx,setAccessibilityLabel:&*ns("提交详情"));
         set!(sc,setScrollerStyle:0isize);
@@ -298,7 +295,7 @@ impl App {
             hit.tip(&format!("{} <{}>\n设置本机作者头像", commit.author, commit.email));
             self.layout.keep("authorPortrait", hit);
         }
-        let bar = child(&files, rect(0., 0., files.w(), 36.), p.bar, FLEX_W);
+        let bar = p.surface(&files, rect(0., 0., files.w(), 36.), p.bar, FLEX_W);
         self.filter_strip(&bar, false);
         self.list_files(&files, "revisionFiles", self.s.detail.files.clone(), false, 36.);
         self.diff_view(&right);
@@ -390,13 +387,13 @@ impl App {
         let p = self.pal;
         let frozen = !self.s.snapshot.operation.is_empty();
         let top_h = if self.log_row_height() <= 29. { 36. } else { 40. };
-        let top = child(parent, rect(0., 0., parent.w(), top_h), p.paper, FLEX_W);
+        let top = p.surface(parent, rect(0., 0., parent.w(), top_h), p.files, FLEX_W);
         self.filter_strip(&top, true);
         let height = if commit { 142_f64.min((parent.h() - 170.).max(108.)) } else { 0. };
         let banner_h = 34.;
         let y = if frozen { top_h + banner_h } else { top_h };
         if frozen {
-            let state = child(parent, rect(0., top_h, parent.w(), banner_h), p.select, FLEX_W);
+            let state = p.surface(parent, rect(0., top_h, parent.w(), banner_h), p.select, FLEX_W);
             let operation = match self.s.snapshot.operation.as_str() {
                 "bisect" => "二分查找",
                 "histedit" => "历史编辑",
@@ -438,7 +435,6 @@ impl App {
             "diff",
             true,
             self.fraction("diff", 0.41),
-            p.paper,
         );
         let git = self.git();
         let term = self.s.filter.to_lowercase();
@@ -472,7 +468,6 @@ impl App {
             if automatic { "fluid" } else { "stage" },
             false,
             fraction,
-            p.paper,
         );
         for (host, staged) in [(&up, true), (&down, false)] {
             let entries = files
@@ -494,7 +489,7 @@ impl App {
                 (false, false) => "未选择",
             };
             let bar_h = 34.;
-            let bar = child(host, rect(0., 0., host.w(), bar_h), p.bar, FLEX_W);
+            let bar = p.surface(host, rect(0., 0., host.w(), bar_h), p.bar, FLEX_W);
             let n_files = entries.len();
             let header_view = canvas(
                 rect(12., 0., (bar.w() - 196.).max(80.), bar_h),
@@ -563,7 +558,7 @@ impl App {
         }
         let p = self.pal;
         let bar_h = 34.;
-        let bar = child(host, rect(0., 0., host.w(), bar_h), p.bar, FLEX_W);
+        let bar = p.surface(host, rect(0., 0., host.w(), bar_h), p.bar, FLEX_W);
         let n = entries.iter().filter(|f| f.pending() && !f.whole()).count();
         text(
             &bar,
@@ -588,7 +583,7 @@ impl App {
     fn commit_area(&mut self, parent: &Obj, h: f64) {
         let p = self.pal;
         let w = parent.w();
-        let host = child(parent, rect(0., parent.h() - h, w, h), p.bar, FLEX_W | BOTTOM);
+        let host = p.surface(parent, rect(0., parent.h() - h, w, h), p.bar, FLEX_W | BOTTOM);
         line(&host, 0., 0., w, 1., p.line, FLEX_W);
         let user = if !self.s.author.is_empty() {
             &self.s.author
@@ -634,7 +629,7 @@ impl App {
         let box_ = canvas(
             box_r,
             Rc::new(move |r, _| {
-                round(r, 7., p.paper);
+                round_alpha(r, 7., p.paper, p.content_opacity());
                 stroke_round(
                     rect(0.5, 0.5, r.size.width - 1., r.size.height - 1.),
                     7.,
@@ -666,6 +661,7 @@ impl App {
             set!(draft,setFont:&*font(13.,false));
             (sc, draft)
         };
+        transparent_editor(&sc, &draft);
         self.s.draft_view = Some((sc.clone(), draft.clone()));
         sc.resize(FLEX_W);
         set!(draft,setAccessibilityLabel:&*ns("提交说明"));
@@ -762,12 +758,11 @@ impl App {
                 self.s.file.as_ref().is_some_and(|f| self.s.hg_selected.contains(&f.path) == staged)
             });
         let row_h = if self.log_row_height() <= 29. { 26. } else { 30. };
-        let t = Table::new(
+        let t = Table::new_transparent(
             parent,
             rect(0., y, parent.w(), (parent.h() - y).max(20.)),
             key,
             row_h,
-            p.files,
             outline,
             true,
         );
@@ -791,7 +786,7 @@ impl App {
                 let h = r.size.height;
                 let w = r.size.width;
                 if on {
-                    fill(r, p.select);
+                    p.highlight(r, p.select);
                 }
                 let f = &rows[i];
                 let staged = staged || combined && f.staged();
@@ -1007,7 +1002,7 @@ impl App {
             return;
         }
         let bar_h = 40.;
-        let bar = child(parent, rect(0., 0., parent.w(), bar_h), p.paper, FLEX_W);
+        let bar = p.surface(parent, rect(0., 0., parent.w(), bar_h), p.paper, FLEX_W);
         if let Some(f) = self.s.file.as_ref() {
             let path = f.path.clone();
             let icon = canvas(
@@ -1123,12 +1118,11 @@ impl App {
                 false,
             );
         }
-        let table = Table::new(
+        let table = Table::new_transparent(
             parent,
             rect(0., y, parent.w(), (parent.h() - y).max(20.)),
             "diff",
             line_h,
-            p.code,
             false,
             true,
         );
@@ -1236,9 +1230,8 @@ impl App {
                 let (left, visible) = viewport.get();
                 if l.kind == LineKind::Hunk {
                     if on {
-                        fill(r, p.select);
+                        p.highlight(r, p.select);
                     } else {
-                        fill(r, p.paper);
                         fill_alpha(r, p.blue, if p.dark { 0.14 } else { 0.07 });
                     }
                     fill(rect(0., h - 1., r.size.width, 1.), p.line);
@@ -1268,16 +1261,15 @@ impl App {
                     }
                     return;
                 }
-                let bg = if on {
-                    p.select
+                if on {
+                    p.highlight(r, p.select);
                 } else {
                     match l.kind {
-                        LineKind::Added => p.added,
-                        LineKind::Deleted => p.removed,
-                        _ => p.code,
+                        LineKind::Added => p.highlight(r, p.added),
+                        LineKind::Deleted => p.highlight(r, p.removed),
+                        _ => {}
                     }
-                };
-                fill(r, bg);
+                }
                 let raw_text = patch.text(i);
                 let (sign_ch, body_raw) = match l.kind {
                     LineKind::Added => {
@@ -1298,9 +1290,10 @@ impl App {
                 } else {
                     rect(code_x, 0., (r.size.width - code_x - 6.).max(0.), h)
                 };
-                draw_syntax_line(code_rect, &code, &face, p, wrap, line_h);
+                draw_syntax_line(code_rect, &code, &face, p, wrap, line_h, left);
                 // Line-number gutter pinned to viewport left.
-                fill(rect(left, 0., gutter, h), if on { p.select } else { p.soft });
+                let gutter_color = if on { p.select } else { p.soft };
+                fill_alpha(rect(left, 0., gutter, h), gutter_color, p.content_opacity());
                 if on {
                     fill(rect(left, 0., 3., h), p.blue);
                 }

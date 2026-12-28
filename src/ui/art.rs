@@ -123,15 +123,6 @@ impl Palette {
             }
         }
     }
-    pub fn glass_tint(self) -> (u32, f64) {
-        match (self.dark, self.material) {
-            (_, Material::Solid) => (self.bar, 1.0),
-            (false, Material::Standard) => (0xf2f8ff, 0.72),
-            (true, Material::Standard) => (0x181f30, 0.80),
-            (false, Material::Clear) => (0xffffff, 0.52),
-            (true, Material::Clear) => (0x1c2027, 0.52),
-        }
-    }
     pub fn toolbar_tint(self) -> (u32, f64) {
         match (self.dark, self.material) {
             (_, Material::Solid) => (self.bar, 1.0),
@@ -145,6 +136,24 @@ impl Palette {
             (false, _) => (0xf4f9ff, 0.33),
             (true, _) => (0x1c2634, 0.24),
         }
+    }
+    // Apply the reading surface once, above the same glass as the sidebar.
+    // Nested splits and scrolling content must leave that surface visible.
+    pub fn content_opacity(self) -> f64 {
+        match self.material {
+            Material::Standard => 0.44,
+            Material::Clear => 0.34,
+            Material::Solid => 1.,
+        }
+    }
+    pub fn surface(self, parent: &Obj, r: Rect, rgb: u32, mask: usize) -> Obj {
+        let v = tinted_panel(r, rgb, self.content_opacity());
+        v.resize(mask);
+        parent.add(&v);
+        v
+    }
+    pub fn highlight(self, r: Rect, rgb: u32) {
+        fill_alpha(r, rgb, if self.material == Material::Solid { 1. } else { 0.68 });
     }
     pub fn row_alt(self) -> u32 {
         if self.dark { 0x21262f } else { 0xf9fafc }
@@ -233,19 +242,30 @@ pub fn glass_backdrop(parent: &Obj, r: Rect, p: Palette) -> Obj {
     if p.material == Material::Solid {
         return child(parent, r, p.bar, FILL);
     }
-    let vev = new_view(class!(NSVisualEffectView), r);
-    // 7 = Sidebar, 21 = UnderWindowBackground; 0 = BehindWindow, 1 = Active
-    let mat: isize = if p.material == Material::Clear { 13 } else { 7 };
-    set!(vev, setMaterial: mat);
-    set!(vev, setBlendingMode: 0isize);
-    set!(vev, setState: 1isize);
-    vev.resize(FILL);
-    parent.add(&vev);
-    let (rgb, a) = p.glass_tint();
-    let tint = tinted_panel(r, rgb, a);
-    tint.resize(FILL);
-    parent.add(&tint);
-    tint
+    // The glass must sample the transparent window directly, without another
+    // visual effect or the web prototype's blue background underneath.
+    let backdrop = if let Some(cls) = objc2::runtime::AnyClass::get(c"NSGlassEffectView") {
+        let view = new_view(cls, r);
+        let style: isize = if p.material == Material::Clear { 1 } else { 0 };
+        set!(view, setStyle: style);
+        // Our labels have fixed colors. Preserve contrast even over a black
+        // or white window, especially with the less diffused clear style.
+        let (rgb, opacity) = if p.dark { (0x000000, 0.55) } else { (0xffffff, 0.42) };
+        let contrast = tinted_panel(view.bounds(), rgb, opacity);
+        contrast.resize(FILL);
+        set!(view, setContentView: &*contrast);
+        view
+    } else {
+        let view = new_view(class!(NSVisualEffectView), r);
+        let mat: isize = if p.material == Material::Clear { 13 } else { 7 };
+        set!(view, setMaterial: mat);
+        set!(view, setBlendingMode: 0isize); // BehindWindow
+        set!(view, setState: 1isize); // Active
+        view
+    };
+    backdrop.resize(FILL);
+    parent.add(&backdrop);
+    backdrop
 }
 pub fn glass_pill(parent: &Obj, r: Rect, radius: f64, p: Palette, mask: usize) -> Obj {
     if p.material != Material::Solid
