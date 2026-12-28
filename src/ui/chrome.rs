@@ -1117,6 +1117,14 @@ impl App {
             self.layout.keep(cmd, overlay(&v, v.bounds(), title, cmd));
         }
         if local {
+            let import = button(
+                &foot,
+                rect(left + content_w - 154., 8., 154., 28.),
+                "从 Sourcetree 导入…",
+                "importSourcetree",
+            );
+            import.resize(RIGHT);
+            self.layout.keep("importSourcetree", import);
             self.update_bookmark_actions()
         }
     }

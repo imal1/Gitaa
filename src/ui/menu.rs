@@ -119,6 +119,7 @@ pub fn install(cfg: &Config) {
             ("克隆仓库…", "clone", "+o"),
             ("新建仓库…", "create", "n"),
             ("添加工作副本", "add", ""),
+            ("从 Sourcetree 导入…", "importSourcetree", ""),
         ],
     );
     let recent = submenu(&file, "打开最近的仓库");
@@ -267,9 +268,10 @@ impl App {
         let cmd = key.split_once(':').map_or(key, |v| v.0);
         match cmd {
             "" | "about" | "quit" | "home" | "open" | "clone" | "add" | "create" | "open_path"
-            | "settings" | "globalGit" | "networkSettings" | "tools" | "commands" | "help"
-            | "gitDocs" | "diagnose" | "installGuide" | "theme" | "glass" | "appearance"
-            | "checkUpdate" | "showUpdate" | "accounts" | "newRemote" | "custom" | "ssh" => {
+            | "importSourcetree" | "settings" | "globalGit" | "networkSettings" | "tools"
+            | "commands" | "help" | "gitDocs" | "diagnose" | "installGuide" | "theme" | "glass"
+            | "appearance" | "checkUpdate" | "showUpdate" | "accounts" | "newRemote" | "custom"
+            | "ssh" => {
                 return true;
             }
             "copy" => return self.copy_selection().is_some(),

@@ -809,3 +809,66 @@ fn update_release_json_parsing_and_security_filters() {
     let draft = serde_json::json!({ "tag_name": "v0.5.0", "draft": true });
     assert!(parse_release(draft.to_string().as_bytes(), None).is_err());
 }
+
+#[test]
+fn sourcetree_xml_resolves_worktrees_and_rejects_stale_paths() {
+    use gitaa::sourcetree;
+    use plist::plist;
+    let f = Fixture::new();
+    f.git(&["commit", "--allow-empty", "-qm", "initial"]);
+    let wt = f.0.join("工作树");
+    f.git(&["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]);
+    let hg = f.0.join("mercurial");
+    fs::create_dir_all(hg.join(".hg")).unwrap();
+    let stale = f.0.join("ordinary");
+    fs::create_dir(&stale).unwrap();
+    let broken = f.0.join("broken");
+    fs::create_dir(&broken).unwrap();
+    fs::write(broken.join(".git"), "gitdir: ../missing\n").unwrap();
+    let file = f.0.join("browser.plist");
+    let rows = [&wt, &hg, &stale, &broken]
+        .into_iter()
+        .map(|p| plist!({"isLeaf": true, "path": p.to_str().unwrap()}))
+        .collect::<Vec<_>>();
+    let archive = plist!({
+        "$archiver": "NSKeyedArchiver",
+        "$top": {"root": {"CF$UID": 1}},
+        "$objects": [
+            "$null",
+            {"NS.objects": [{"CF$UID": 2}]},
+            {"name": "设计/开发", "isLeaf": false, "children": {"NS.objects": rows}}
+        ]
+    });
+    archive.to_file_xml(&file).unwrap();
+    let result = sourcetree::read(&file, &[], &Default::default()).unwrap();
+    assert_eq!(result.unavailable, 2);
+    assert_eq!(result.bookmarks.len(), 2);
+    assert_eq!(result.bookmarks[0].root, wt.canonicalize().unwrap());
+    assert_eq!(result.bookmarks[0].vcs, "Git");
+    assert_eq!(result.bookmarks[1].vcs, "Mercurial");
+    assert_eq!(result.bookmarks[1].group, "设计／开发");
+    let cancel = gitaa::runner::Cancel::default();
+    cancel.stop();
+    assert_eq!(sourcetree::read(&file, &[], &cancel).err().as_deref(), Some("已取消"));
+}
+
+#[test]
+fn sourcetree_rejects_cyclic_or_invalid_references() {
+    use gitaa::sourcetree;
+    use plist::{Uid, Value, plist};
+    let f = Fixture::new();
+    let file = f.0.join("browser.plist");
+    for id in [1, 99] {
+        let archive = plist!({
+            "$archiver": "NSKeyedArchiver",
+            "$top": {"root": Value::Uid(Uid::new(1))},
+            "$objects": [
+                "$null",
+                {"NS.objects": [Value::Uid(Uid::new(2))]},
+                {"name": "loop", "isLeaf": false, "children": Value::Uid(Uid::new(id))}
+            ]
+        });
+        archive.to_file_binary(&file).unwrap();
+        assert!(sourcetree::read(&file, &[], &Default::default()).is_err());
+    }
+}

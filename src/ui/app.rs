@@ -984,6 +984,7 @@ impl App {
             Payload::UpdateDownloaded(path, bytes) => self.update_downloaded(path, bytes),
             Payload::GlobalGit(source) => self.global_git(source)?,
             Payload::SigningKeys(keys) => self.choose_signer(keys)?,
+            Payload::Sourcetree(path, outcome) => self.preview_sourcetree(&path, outcome)?,
             Payload::BookmarkWeb(urls) => {
                 if self.page == Page::Local {
                     self.open_bookmark_remote(urls)?
