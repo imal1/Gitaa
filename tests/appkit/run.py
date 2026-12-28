@@ -330,6 +330,151 @@ def bookmark_create_clone_group():
     assert r["library"]["bookmarks"] == 3 and r["ungrouped"]["groups"] == []
 
 
+def sourcetree_archive(items):
+    """Model the keyed archive, including references back to parent groups."""
+    from plistlib import FMT_BINARY, UID, dumps
+
+    objects = ["$null"]
+
+    def ref(value):
+        objects.append(value)
+        return UID(len(objects) - 1)
+
+    array = ref({"$classname": "NSMutableArray", "$classes": ["NSMutableArray", "NSArray", "NSObject"]})
+    node = ref({"$classname": "STBrowserNode", "$classes": ["STBrowserNode", "NSObject"]})
+
+    def children(items, parent):
+        rows = []
+        for name, value in items:
+            folder = isinstance(value, list)
+            row = {"$class": node, "isLeaf": ref(not folder), "name": ref(name), "parent": parent}
+            key = ref(row)
+            row["children"] = children(value, key) if folder else UID(0)
+            row["path"] = UID(0) if folder else ref(str(value))
+            rows.append(key)
+        return ref({"$class": array, "NS.objects": rows})
+
+    archive = {
+        "$archiver": "NSKeyedArchiver",
+        "$version": 100000,
+        "$top": {"root": children(items, UID(0))},
+        "$objects": objects,
+    }
+    return dumps(archive, fmt=FMT_BINARY)
+
+
+@test
+def sourcetree_import_bookmarks():
+    source = root / "sourcetree-home"
+    file = source / "Library/Application Support/SourceTree/browser.plist"
+    file.parent.mkdir(parents=True)
+    p, q, other = (init(source / name) for name in ("网站 前台", "移动端", "existing"))
+    alias = source / "link"
+    alias.symlink_to(p, target_is_directory=True)
+    content = sourcetree_archive([
+        ("团队", [("应用", [("前台", p), ("重复", alias)]), ("已有", other)]),
+        ("前台", q),
+        ("已移动", source / "missing"),
+    ])
+    file.write_bytes(content)
+    title = "从 Sourcetree 导入仓库"
+    config = "sourcetree"
+    environment = {"HOME": str(source)}
+    original = {"label": "保留原名", "root": str(other), "group": "个人", "account": "keep"}
+    data = run(
+        config,
+        None,
+        [
+            {"enabled": {"importSourcetree": True}},
+            {"press": "importSourcetree", "dialogs": [{"title": title, "cancel": True}]},
+            show("cancel"),
+            {"fields": {"homeSearch": "no matches"}, "cmd": "homeSearch"},
+            act("importSourcetree", {
+                "title": title,
+                "capture": "preview",
+                "interactions": [
+                    {"event": "none", "expect": {"repo0": False, "repo1": False}},
+                    {"event": "all", "expect": {"repo0": True, "repo1": True}},
+                    {"set": {"repo1": False}, "event": "picked"},
+                ],
+            }),
+            show("partial"),
+            act("importSourcetree", {"title": title}),
+            show("all"),
+            act("importSourcetree", {"title": "没有可导入的仓库"}),
+            shot("library"),
+            show("again"),
+        ],
+        settings={"bookmarks": [original], "groups": ["个人"], "confirm_trust": True},
+        extra_env=environment,
+    )
+    assert data["cancel"]["bookmarks"] == 1 and data["cancel"]["groups"] == ["个人"]
+    partial = data["partial"]
+    assert partial["bookmarks"] == len(partial["filtered"]) == 2
+    assert set(partial["groups"]) == {"个人", "团队", "团队/应用"}
+    existing, added = partial["allBookmarks"]
+    assert existing == data["cancel"]["allBookmarks"][0] and existing["account"] == "keep"
+    assert added["root"] == str(p) and added["label"] == "前台" and added["group"] == "团队/应用"
+    assert added["vcs"] == "Git" and not added["account"] and not added["trusted"]
+    assert added["trusted_identity"] is None
+    all_repos = data["all"]["allBookmarks"]
+    assert len(all_repos) == 3 and all_repos[-1]["root"] == str(q)
+    assert all_repos[-1]["label"] == "前台" and not all_repos[-1]["group"]
+    assert data["again"]["allBookmarks"] == all_repos and not data["again"]["tabs"]
+    reopened = run(
+        "sourcetree-after",
+        None,
+        [
+            show("restored"),
+            act(f"open_path:{p}", {"title": "信任此仓库", "answer": 1}),
+            show("declined"),
+        ],
+        config=config,
+        extra_env=environment,
+    )
+    assert reopened["restored"]["allBookmarks"] == all_repos
+    assert reopened["declined"]["tabs"] == 0
+    assert file.read_bytes() == content and not git(p, "status", "--porcelain")
+
+
+@test
+def sourcetree_import_backup():
+    source = root / "backup-home"
+    source.mkdir()
+    file = source / "browser.plist"
+    bad = source / "damaged.plist"
+    bad.write_bytes(b"bplist00broken")
+    current = init(source / "current")
+    repo = init(source / "import backup")
+    file.write_bytes(sourcetree_archive([("", repo)]))
+    choose = "选择 Sourcetree 的 browser.plist"
+    results = run(
+        "sourcetree-backup",
+        current,
+        [
+            "status",
+            act("importSourcetree", {"title": choose}, fields={"draft": "未完成的提交"}),
+            show("cancel"),
+            act(
+                "importSourcetree",
+                {"title": choose, "path": str(bad)},
+                {"title": "无法读取 Sourcetree 书签"},
+                {"title": choose, "path": str(file)},
+                {"title": "从 Sourcetree 导入仓库"},
+            ),
+            show("import"),
+            f"open_path:{current}",
+            show("return"),
+        ],
+        extra_env={"HOME": str(source)},
+    )
+    assert results["cancel"]["page"] == "Status" and results["cancel"]["bookmarks"] == 1
+    assert results["import"]["page"] == "Local" and results["import"]["bookmarks"] == 2
+    assert results["import"]["allBookmarks"][1]["label"] == repo.name
+    assert results["import"]["tabPaths"] == [str(current)]
+    assert results["return"]["draft"] == "未完成的提交"
+
+
 @test
 def remote_push_fetch_pull():
     p = init("pushing")
@@ -3596,19 +3741,26 @@ def liquid_glass_material_and_expand_diff():
         "glass",
         p,
         [
-            shot("standard"),
+            {**shot("standard"), "checkBackdrop": "standard"},
             "glass:clear",
-            shot("clear"),
+            {**shot("clear"), "checkBackdrop": "clear"},
+            {"resize": [1100, 720]},
+            "toggleSidebar",
+            {"checkBackdrop": "clear"},
+            "toggleSidebar",
+            "status",
+            {"checkBackdrop": "clear"},
+            "history",
             "glass:solid",
-            shot("solid"),
+            {**shot("solid"), "checkBackdrop": "solid"},
             "theme:dark",
             "glass:standard",
-            shot("dark-standard"),
+            {**shot("dark-standard"), "checkBackdrop": "standard"},
             {"fields": {"navFilter": "glass"}, "cmd": "navFilter"},
             show("filtered"),
             "clearNav",
             "expand",
-            shot("expanded"),
+            {**shot("expanded"), "checkBackdrop": "standard"},
             "expand",
             show("restored"),
         ],
@@ -3767,7 +3919,7 @@ def github_release_update_check_and_download():
             assert not bad_zip.exists()
 
             # 4) Current version -> up-to-date dialog
-            state["tag"] = "v0.2.0"
+            state["tag"] = "v0.2.1"
             state["digest"] = f"sha256:{good_sha}"
             run(
                 "update-current",

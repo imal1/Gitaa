@@ -346,7 +346,7 @@ impl Table {
         let scroll = if let Some(rgb) = bg {
             scroll(parent, r, rgb, true)
         } else {
-            transparent_scroll(parent, r, false)
+            transparent_scroll(parent, r, key != "nav")
         };
         let f = rect(0., 0., r.size.width, r.size.height);
         let t = if outline { new_view!(NSOutlineView, f) } else { new_view!(NSTableView, f) };

@@ -30,6 +30,7 @@ pub enum Slot {
     Auth,
     Portrait,
     Update,
+    Import,
 }
 pub enum Payload {
     Portrait(String, Option<Vec<u8>>),
@@ -53,6 +54,7 @@ pub enum Payload {
     GlobalGit(String),
     SigningKeys(Vec<(String, String)>),
     BookmarkWeb(Vec<(String, String)>),
+    Sourcetree(PathBuf, Result<gitaa::sourcetree::Import>),
     Hosted(Vec<(String, String)>),
     Probe(String, usize, String),
     OpenUrl(String),

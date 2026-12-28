@@ -217,6 +217,7 @@ pub(crate) mod oauth;
 mod operations;
 mod preferences;
 mod services;
+mod sourcetree;
 #[cfg(test)]
 #[path = "../../tests/appkit/driver.rs"]
 mod testing;

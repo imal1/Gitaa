@@ -60,6 +60,10 @@ impl App {
                 self.home(Page::Local);
                 true
             }
+            "importSourcetree" => {
+                self.import_sourcetree(false)?;
+                false
+            }
             "remote" => {
                 self.home(Page::Remote);
                 self.load_hosted()?;

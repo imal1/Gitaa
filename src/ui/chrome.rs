@@ -262,14 +262,7 @@ impl App {
             root.add(&content);
             self.workspace(&content);
         } else {
-            let content = if self.pal.material == Material::Solid {
-                child(&root, content_rect, self.pal.paper, FILL)
-            } else {
-                let v = tinted_panel(content_rect, self.pal.paper, 0.92);
-                v.resize(FILL);
-                root.add(&v);
-                v
-            };
+            let content = self.pal.surface(&root, content_rect, self.pal.paper, FILL);
             if matches!(self.page, Page::Local | Page::Remote) {
                 self.browser(&content)
             } else {
@@ -992,12 +985,11 @@ impl App {
                 if local { "open" } else { "accounts" },
             );
         } else {
-            let t = Table::new(
+            let t = Table::new_transparent(
                 parent,
                 rect(left, 146., content_w, (h - 200.).max(120.)),
                 "bookmarks",
                 60.,
-                p.paper,
                 false,
                 false,
             );
@@ -1014,7 +1006,12 @@ impl App {
                 move |i, r, on| {
                     let (name, dir, group, open, vcs) = &rows[i];
                     if on {
-                        round(rect(2., 2., r.size.width - 4., r.size.height - 5.), 10., p.select);
+                        round_alpha(
+                            rect(2., 2., r.size.width - 4., r.size.height - 5.),
+                            10.,
+                            p.select,
+                            if p.material == Material::Solid { 1. } else { 0.68 },
+                        );
                     }
                     let fg = p.fg;
                     let muted = p.muted;
@@ -1085,7 +1082,7 @@ impl App {
             }
             self.layout.table("bookmarks", t);
         }
-        let foot = child(parent, rect(0., h - 44., w, 44.), p.bar, FLEX_W | BOTTOM);
+        let foot = p.surface(parent, rect(0., h - 44., w, 44.), p.bar, FLEX_W | BOTTOM);
         line(&foot, 0., 0., w, 1., p.line, FLEX_W);
         let footer = if local {
             [
@@ -1120,6 +1117,14 @@ impl App {
             self.layout.keep(cmd, overlay(&v, v.bounds(), title, cmd));
         }
         if local {
+            let import = button(
+                &foot,
+                rect(left + content_w - 154., 8., 154., 28.),
+                "从 Sourcetree 导入…",
+                "importSourcetree",
+            );
+            import.resize(RIGHT);
+            self.layout.keep("importSourcetree", import);
             self.update_bookmark_actions()
         }
     }
@@ -1144,17 +1149,14 @@ impl App {
         } else {
             "新建仓库"
         };
-        let host = scroll(parent, parent.bounds(), p.paper, false);
+        let host = transparent_scroll(parent, parent.bounds(), false);
         host.resize(FILL);
-        let area = panel(
-            rect(
-                0.,
-                0.,
-                parent.w() - 16.,
-                parent.h().max(if cloning && self.form.expanded { 700. } else { 540. }),
-            ),
-            p.paper,
-        );
+        let area = clear_panel(rect(
+            0.,
+            0.,
+            parent.w() - 16.,
+            parent.h().max(if cloning && self.form.expanded { 700. } else { 540. }),
+        ));
         area.resize(FLEX_W);
         set!(host,setDocumentView:&*area);
         let left = ((area.w() - 680.) / 2.).max(36.).round();
@@ -1169,7 +1171,7 @@ impl App {
         let card = canvas(
             rect(left, 88., 680., card_h),
             Rc::new(move |r, _| {
-                round(r, 12., p.bar);
+                round_alpha(r, 12., p.bar, p.content_opacity());
                 stroke_round(
                     rect(0.5, 0.5, r.size.width - 1., r.size.height - 1.),
                     12.,

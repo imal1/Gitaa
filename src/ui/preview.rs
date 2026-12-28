@@ -48,10 +48,12 @@ impl App {
             Source::Index => ("HEAD", "暂存区"),
             Source::Revision { .. } => ("旧版", "新版"),
         };
-        let host = child(parent, rect(0., 76., parent.w(), (parent.h() - 76.).max(40.)), p.paper, FILL);
+        let host = clear_panel(rect(0., 76., parent.w(), (parent.h() - 76.).max(40.)));
+        host.resize(FILL);
+        parent.add(&host);
         let pane = |side: &Obj, img: Option<&(Obj, String)>, label: &str, overlay: bool| {
             if !overlay {
-                let bar = child(side, rect(0., 0., side.w(), 23.), p.bar, FLEX_W);
+                let bar = p.surface(side, rect(0., 0., side.w(), 23.), p.bar, FLEX_W);
                 let title = img
                     .map_or_else(|| format!("{label}    无预览"), |(_, s)| format!("{label}    {s}"));
                 text(&bar, rect(9., 2., side.w() - 15., 20.), &title, 11., p.muted, false)
@@ -77,7 +79,6 @@ impl App {
                     "images",
                     true,
                     self.fraction("images", 0.5),
-                    p.paper,
                 );
                 pane(&a, before.as_ref(), left, false);
                 pane(&b, after.as_ref(), right, false);
@@ -105,7 +106,7 @@ impl App {
         let lines = self.s.annotations.as_ref().unwrap().clone();
         let p = self.pal;
         let fs = self.cfg.font_size;
-        let bar = child(parent, rect(0., 40., parent.w(), 30.), p.bar, FLEX_W);
+        let bar = p.surface(parent, rect(0., 40., parent.w(), 30.), p.bar, FLEX_W);
         text(
             &bar,
             rect(12., 5., bar.w() - 110., 20.),
@@ -117,12 +118,11 @@ impl App {
         .resize(FLEX_W);
         button(&bar, rect(bar.w() - 96., 3., 88., 24.), "返回差异", "closeBlame").resize(RIGHT);
         line(&bar, 0., 29., bar.w(), 1., p.line, FLEX_W);
-        let table = Table::new(
+        let table = Table::new_transparent(
             parent,
             rect(0., 70., parent.w(), (parent.h() - 70.).max(40.)),
             "annotation",
             fs + 8.,
-            p.paper,
             false,
             true,
         );
@@ -157,9 +157,9 @@ impl App {
                 };
                 let group = id.bytes().fold(0usize, |v, c| v + usize::from(c)) % color.len();
                 if on {
-                    fill(r, p.select)
+                    p.highlight(r, p.select)
                 } else {
-                    fill(rect(0., 0., 270., h), color[group]);
+                    p.highlight(rect(0., 0., 270., h), color[group]);
                 }
                 let fg = if on { p.selected_text } else { p.fg };
                 let fade = if on { fg } else { p.muted };
