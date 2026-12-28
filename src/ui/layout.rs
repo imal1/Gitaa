@@ -11,11 +11,11 @@ pub struct Layout {
 }
 pub fn bounds(key: &str, total: f64) -> (f64, f64) {
     let (min, remain, cap): (f64, f64, f64) = match key {
-        "sidebar" => (155., 601., 425.),
+        "sidebar" => (175., 601., 425.),
         "diff" => (294., 270., f64::MAX),
         "stage" => (65., 65., f64::MAX),
-        "log" => (135., 213., f64::MAX),
-        "details" => (57., 57., f64::MAX),
+        "log" => (136., 180., f64::MAX),
+        "details" => (86., 68., f64::MAX),
         _ => (75., 75., f64::MAX),
     };
     let lo = min.min(total * 0.5);
@@ -105,6 +105,41 @@ impl Layout {
         split.resize(FILL);
         set!(split,setPosition:pos,ofDividerAtIndex:0isize);
         self.splits.push((key.into(), split, vertical));
+        (a, b)
+    }
+    pub fn split_glass(
+        &mut self,
+        parent: &Obj,
+        r: Rect,
+        key: &str,
+        ratio: f64,
+        p: Palette,
+    ) -> (Obj, Obj) {
+        let split = new_view!(NSSplitView, r);
+        set!(split,setVertical:true);
+        set!(split,setDividerStyle:2isize);
+        let w = r.size.width;
+        let h = r.size.height;
+        let (lo, hi) = bounds(key, w);
+        let pos = (w * ratio).round().clamp(lo, hi);
+        split.set_id(key);
+        set!(split,setAccessibilityLabel:&*ns("侧边栏宽度"));
+        set!(split,setDelegate:&*super::target());
+        let first = rect(0., 0., pos, h);
+        let second = rect(pos + 1., 0., w - pos - 1., h);
+        let (rgb, a_alpha) = p.sidebar_tint();
+        let a = if p.material == Material::Solid {
+            panel(first, p.bar)
+        } else {
+            tinted_panel(first, rgb, a_alpha)
+        };
+        let b = panel(second, p.paper);
+        split.add(&a);
+        split.add(&b);
+        parent.add(&split);
+        split.resize(FILL);
+        set!(split,setPosition:pos,ofDividerAtIndex:0isize);
+        self.splits.push((key.into(), split, true));
         (a, b)
     }
 }

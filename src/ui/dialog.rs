@@ -179,6 +179,7 @@ impl Dialog {
         };
         let yes = button(&self.root, yes_box, ok, "modal.ok");
         set!(yes,setTag:907isize);
+        set!(yes,setBezelColor:&*color(self.p.accent));
         let no = button(&self.root, no_box, "取消", "modal.cancel");
         set!(no,setTag:908isize);
         set!(yes,setKeyEquivalent:&*ns("\r"));

@@ -305,6 +305,8 @@ fn inspect(app: &App, name: &str) {
         "row":s.revision.first().and_then(|oid|s.rows.iter().position(|r|r.commit.oid==*oid)),
         "first":s.rows.first().map(|r|r.commit.oid.clone()),"groups":app.cfg.groups,"commands":submitted,"theme":app.cfg.theme,"operation":s.snapshot.operation});
     report["head"] = json!(s.snapshot.head);
+    report["material"] = json!(app.cfg.material);
+    report["fullDiff"] = json!(s.full_diff);
     report["binary"] = json!(s.patch.binary);
     report["truncated"] = json!(s.patch.truncated);
     report["diffView"] = json!(diff_viewport);

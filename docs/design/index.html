@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gitaa · 仓库工作区</title>
+<link rel="icon" href="assets/Gitaa.png">
+<style>
+/* OD-LAYOUT-PRIMITIVES v1 — structure only: display, flex/grid, overflow, wrapping, ratio, geometry.
+   Put this @layer first; product CSS outside the layer wins ordinary layout rules.
+   Native hidden and closed-dialog states take precedence over component display rules. */
+@layer od-layout {
+  [hidden]:not([hidden="until-found" i]) { display: none !important; }
+  dialog:not([open]) { display: none !important; }
+
+  :where(.od-stack,.od-row,.od-row-top,.od-cluster,.od-grid,.od-field,.od-stat,.od-cell,.od-tile) > :where(*) { min-width: 0; }
+
+  /* containers */
+  .od-stack   { display: flex; flex-direction: column; gap: var(--od-gap, 8px); }
+  .od-row     { display: flex; align-items: center; gap: var(--od-gap, 8px); }
+  .od-row-top { display: flex; align-items: flex-start; gap: var(--od-gap, 8px); }
+  .od-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--od-gap, 8px); }
+  .od-fill    { flex: 1 1 0; min-width: 0; }
+  .od-fixed   { flex: none; }
+  .od-grid    { display: grid; gap: var(--od-gap, 12px); grid-template-columns: repeat(var(--od-cols, 3), minmax(0, 1fr)); }
+
+  /* stacked information: each piece is its own line — never sibling inline spans */
+  .od-stat, .od-field, .od-cell { display: grid; gap: var(--od-gap, 2px); }
+  :where(.od-stat,.od-field,.od-cell) > :where(*) { display: block; }
+  .od-tile { display: grid; grid-template-rows: auto 1fr; }
+  :where(.od-tile) > :where(*) { display: block; }
+
+  /* media keeps its intrinsic ratio by default; never a distorted or cropped
+     cover by accident. height:auto lets the ratio win over an <img height="…">
+     attribute. Cropping to a uniform box is an explicit opt-in: set --od-ratio
+     AND add .od-media-cover together (per the core rule, only where a crop is
+     deliberate — tile thumbs, decorative fills — never on full-frame content). */
+  .od-media { display: block; width: 100%; height: auto; aspect-ratio: var(--od-ratio, auto); }
+  .od-media-cover { object-fit: cover; }
+
+  /* functional inline SVG icons opt into bounded geometry; content SVGs keep their own */
+  .od-icon { display: inline-block; inline-size: var(--od-icon-size, 1em); block-size: var(--od-icon-size, 1em); flex: none; }
+
+  /* data text only — authored copy is rewritten to its budget instead */
+  .od-truncate { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .od-clamp-2, .od-clamp-3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .od-clamp-2 { -webkit-line-clamp: 2; }
+  .od-clamp-3 { -webkit-line-clamp: 3; }
+  .od-lines-2 { min-height: calc(2 * 1.4em); }   /* block-level reservation for a shared baseline */
+  .od-nowrap  { white-space: nowrap; }           /* 数字+单位 · 价格+起 · 日期+星期 */
+  .od-keep    { word-break: keep-all; overflow-wrap: anywhere; } /* CJK labels break at spaces / <wbr> first */
+
+  /* screen skeleton (optional): bars take their own space, the middle scrolls — no padding guessed for chrome */
+  .od-screen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+  .od-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+
+  /* horizontal rail: the next item peeks at the edge; trailing room survives overflow */
+  .od-rail { display: flex; gap: var(--od-gap, 8px); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
+             padding-inline: var(--od-rail-pad, 16px); scroll-padding-inline: var(--od-rail-pad, 16px); }
+  .od-rail::-webkit-scrollbar { display: none; }
+  :where(.od-rail) > :where(*) { flex: none; scroll-snap-align: start; }
+  :where(.od-rail) > :where(:last-child) { margin-inline-end: var(--od-rail-pad, 16px); }
+
+  .od-spacer { flex: none; visibility: hidden; pointer-events: none; }
+  .od-touch  { min-width: 44px; min-height: 44px; }
+}
+:root [hidden]:where(:not([hidden="until-found" i])) { display: none; }
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --bg: #ffffff;
+  --surface: #f5f5f7;
+  --surface-warm: #fbfbfd;
+
+  --fg: #1d1d1f;
+  --fg-2: #424245;
+  --muted: #6e6e73;
+  --meta: #86868b;
+
+  --border: #d2d2d7;
+  --border-soft: #e8e8ed;
+
+  --accent: #0071e3;
+  --accent-on: #ffffff;
+  --accent-hover: #0077ed;
+  --accent-active: #0066cc;
+
+  --success: #16a34a;
+  --warn:    #eab308;
+  --danger:  #dc2626;
+
+  --font-display:
+    "SF Pro Display", "SF Pro Icons", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-body:
+    "SF Pro Text", "SF Pro Icons", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono:
+    "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+
+  --text-xs:   12px;
+  --text-sm:   14px;
+  --text-base: 17px;
+  --text-lg:   21px;
+  --text-xl:   28px;
+  --text-2xl:  40px;
+  --text-3xl:  56px;
+  --text-4xl:  80px;
+  --leading-body:  1.47;
+  --leading-tight: 1.05;
+  --tracking-display: -0.015em;
+
+  --space-1:  4px;
+  --space-2:  8px;
+  --space-3:  12px;
+  --space-4:  16px;
+  --space-5:  20px;
+  --space-6:  24px;
+  --space-8:  32px;
+  --space-12: 48px;
+
+  --section-y-desktop: 100px;
+  --section-y-tablet:  64px;
+  --section-y-phone:   40px;
+  --radius-sm:   8px;
+  --radius-md:   12px;
+  --radius-lg:   18px;
+  --radius-pill: 980px;
+  --elev-flat:   none;
+  --elev-ring:   0 0 0 1px var(--border);
+  --elev-raised: 0 12px 32px rgba(0, 0, 0, 0.08);
+  --focus-ring: 0 0 0 4px color-mix(in oklab, var(--accent), transparent 65%);
+
+  --motion-fast:   150ms;
+  --motion-base:   220ms;
+  --ease-standard: cubic-bezier(0.28, 0, 0.22, 1);
+  --container-max:            1024px;
+  --container-gutter-desktop: 22px;
+  --container-gutter-tablet:  18px;
+  --container-gutter-phone:   16px;
+}
+</style>
+<link rel="stylesheet" href="workspace.css">
+<link rel="stylesheet" href="panels.css">
+</head>
+<body>
+<svg id="wall" aria-hidden="true" viewBox="0 0 1600 1000" preserveAspectRatio="none">
+<defs>
+ <linearGradient id="sky" x2=".91" y2=".39"><stop stop-color="#64bafc"/><stop offset=".33" stop-color="#d1ecff"/><stop offset=".68" stop-color="#c3ceed"/><stop offset="1" stop-color="#ffd6cb"/></linearGradient>
+ <linearGradient id="crest" x1="0" x2=".15" y1=".1" y2=".9"><stop stop-color="#afe8fe"/><stop offset=".4" stop-color="#4faff5"/><stop offset=".87" stop-color="#1260ca"/><stop offset="1" stop-color="#104490"/></linearGradient>
+ <linearGradient id="wave" x2=".92" y2=".4"><stop stop-color="#7ad8fe"/><stop offset=".32" stop-color="#1d7ee1"/><stop offset=".57" stop-color="#3f78ea"/><stop offset="1" stop-color="#b9b0ec"/></linearGradient>
+ <linearGradient id="sea" x2=".15" y2="1"><stop stop-color="#36cbfc"/><stop offset=".46" stop-color="#117bd1"/><stop offset=".95" stop-color="#112b84"/></linearGradient>
+ <linearGradient id="ice" x1=".28" x2=".98" y1="0" y2=".42"><stop stop-color="#1442b9"/><stop offset=".5" stop-color="#2887f2"/><stop offset=".91" stop-color="#54c8fc"/><stop offset="1" stop-color="#81e6fe"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0H1600V1000H0Z"/>
+<path fill="url(#crest)" d="M-90 4Q360 540 980-130L840 1010H-90Z"/>
+<path fill="url(#wave)" d="M0 470C550 750 920 180 1600 56V1000H0Z"/>
+<path fill="url(#sea)" d="M0 338C390 895 730 820 1600 276V1000H0Z"/>
+<path fill="url(#ice)" d="M0 886C621 468 785 1130 1600 474V1000H0Z"/>
+<path fill="url(#sea)" d="M444 1000C810 807 1090 1172 1600 728V1000Z"/>
+</svg>
+<main id="app" aria-label="Gitaa">
+ <header id="titlebar" class="titlebar"></header>
+ <nav id="toolbar" aria-label="仓库工具栏"></nav>
+ <div id="view" class="fill"></div>
+ <footer id="bottom" class="row"></footer>
+</main>
+<button id="restore" data-act="restore" hidden>打开 Gitaa</button>
+<dialog id="sheet" aria-labelledby="sheetTitle"></dialog>
+<div id="pop" role="menu" hidden></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<input id="avatarFile" type="file" accept="image/*" hidden>
+<script src="model.js"></script>
+<script src="workspace.js"></script>
+<script src="menus.js"></script>
+<script src="operations.js"></script>
+<script src="tools.js"></script>
+<script src="events.js"></script>
+</body></html>

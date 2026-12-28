@@ -129,6 +129,12 @@ impl App {
                     row(&["system", "light", "dark"], &cfg.theme),
                 );
                 d.choose(
+                    "material",
+                    "液态玻璃",
+                    &["标准", "透亮", "降低透明度"],
+                    row(&["standard", "clear", "solid"], &cfg.material),
+                );
+                d.choose(
                     "double",
                     "双击更改的文件",
                     &["暂存或取消暂存", "在编辑器中打开"],
@@ -137,6 +143,7 @@ impl App {
                 d.field("fetch", "自动抓取间隔（分）", &cfg.auto_fetch_minutes.to_string());
                 d.note("设为 0 可关闭自动抓取。只会在当前仓库空闲时抓取。");
                 d.tick("open", "完成克隆后打开仓库", cfg.open_after_clone);
+                d.tick("checkUpdates", "启动时自动检查 GitHub 新版本", cfg.check_updates);
                 d.tick(
                     "gravatar",
                     "从 Gravatar 获取头像（会发送作者邮箱的 SHA-256 摘要）",
@@ -186,7 +193,9 @@ impl App {
                     .ok_or("请输入 9 到 36 的字号")?;
                 cfg.file_double_click = ["stage", "open"][d.idx("double")].into();
                 cfg.theme = ["system", "light", "dark"][d.idx("theme")].into();
+                cfg.material = ["standard", "clear", "solid"][d.idx("material")].into();
                 cfg.open_after_clone = d.on("open");
+                cfg.check_updates = d.on("checkUpdates");
                 cfg.gravatar = d.on("gravatar");
                 if cfg.gravatar != self.cfg.gravatar {
                     self.tasks.retire(Slot::Portrait);

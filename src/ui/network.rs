@@ -26,11 +26,8 @@ impl App {
         if s.remotes.is_empty() {
             return self.edit_remotes(requested);
         }
-        let mut p = self.pal;
+        let p = self.pal;
         let push = cmd == "push" && repo.is_git();
-        if push && !p.dark {
-            p.bar = 0xf0f0f0
-        }
         let mut d = Dialog::wide(p, if push { 800. } else { 550. });
         let mut names = s.remotes.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>();
         let remote = requested

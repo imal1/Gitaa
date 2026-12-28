@@ -9,6 +9,7 @@ use gitaa::vcs::{
     patch::LineKind,
     repo::{File, Source, path_label},
 };
+use objc2::{class, msg_send, runtime::AnyObject};
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 // A wrapped source line remains a single NSTableView row. Partial patches
@@ -41,9 +42,161 @@ impl FixedWidths {
     }
 }
 
-pub(super) fn hunk_button(right: f64, height: f64) -> Rect {
-    rect(right - 102., 3., 82., height - 6.)
+fn is_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "fn" | "let"
+            | "if"
+            | "else"
+            | "pub"
+            | "struct"
+            | "enum"
+            | "mut"
+            | "return"
+            | "use"
+            | "self"
+            | "Self"
+            | "impl"
+            | "true"
+            | "false"
+            | "match"
+            | "for"
+            | "while"
+            | "loop"
+            | "const"
+            | "static"
+            | "mod"
+            | "trait"
+            | "where"
+            | "async"
+            | "await"
+            | "def"
+            | "class"
+            | "import"
+            | "from"
+            | "function"
+            | "var"
+            | "export"
+            | "default"
+            | "type"
+            | "interface"
+            | "assert_eq"
+            | "assert"
+    )
 }
+
+fn syntax_attributed(code: &str, face: &Font, p: Palette) -> Obj {
+    let base = attributes(face, p.fg);
+    let attr: Obj = unsafe {
+        let a: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSMutableAttributedString), alloc];
+        msg_send![a, initWithString: &*ns(code), attributes: &*base]
+    };
+    if code.len() > 2048 {
+        return attr;
+    }
+    let bytes = code.as_bytes();
+    let mut i = 0usize;
+    let mut utf16_pos = 0usize;
+    let paint = |start_u16: usize, len_u16: usize, rgb: u32| {
+        if len_u16 == 0 {
+            return;
+        }
+        let range = objc2_foundation::NSRange::new(start_u16, len_u16);
+        set!(attr, addAttribute: &*ns("NSColor"), value: &*color(rgb), range: range);
+    };
+    while i < bytes.len() {
+        let b = bytes[i];
+        // Line comment (`//` or `# `)
+        if (b == b'/' && bytes.get(i + 1) == Some(&b'/'))
+            || (b == b'#' && bytes.get(i + 1) == Some(&b' '))
+        {
+            let rest = &code[i..];
+            paint(utf16_pos, rest.encode_utf16().count(), p.code_ln);
+            break;
+        }
+        // String literal
+        if b == b'"' || b == b'\'' {
+            let quote = b;
+            let start = utf16_pos;
+            let mut j = i + 1;
+            while j < bytes.len() {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == quote {
+                    j += 1;
+                    break;
+                }
+                j += 1;
+            }
+            let seg = &code[i..j];
+            let len_u16 = seg.encode_utf16().count();
+            paint(start, len_u16, p.code_str);
+            utf16_pos += len_u16;
+            i = j;
+            continue;
+        }
+        // Identifier / keyword / call
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = utf16_pos;
+            let mut j = i + 1;
+            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                j += 1;
+            }
+            let word = &code[i..j];
+            let len_u16 = j - i;
+            if is_keyword(word) {
+                paint(start, len_u16, p.code_kw);
+            } else if matches!(bytes.get(j), Some(b'(' | b'<'))
+                || (bytes.get(j) == Some(&b':') && bytes.get(j + 1) == Some(&b':'))
+            {
+                paint(start, len_u16, p.code_fn);
+            }
+            utf16_pos += len_u16;
+            i = j;
+            continue;
+        }
+        let ch = code[i..].chars().next().unwrap();
+        utf16_pos += ch.len_utf16();
+        i += ch.len_utf8();
+    }
+    attr
+}
+
+fn draw_syntax_line(r: Rect, code: &str, face: &Font, p: Palette, wrap: bool, line_h: f64) {
+    if r.size.width < 1. || r.size.height < 1. || code.is_empty() {
+        return;
+    }
+    let attr = syntax_attributed(code, face, p);
+    let dim: NSSize = send!(attr, size);
+    unsafe {
+        let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
+        let _: () = msg_send![class!(NSBezierPath), clipRect: r];
+        if wrap && r.size.height > line_h {
+            let _: () = msg_send![&*attr, drawWithRect: r, options: 3usize, context: Option::<&AnyObject>::None];
+        } else {
+            let y = r.origin.y + (r.size.height - dim.height) / 2.;
+            let _: () = msg_send![&*attr, drawAtPoint: pt(r.origin.x.round(), y.round())];
+        }
+        let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
+    }
+}
+
+pub(super) fn hunk_button(right: f64, height: f64) -> Rect {
+    rect(right - 102., 4., 86., (height - 8.).max(18.))
+}
+
+fn file_kind_icon(path: &std::path::Path, r: Rect, p: Palette) {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if matches!(ext, "rs" | "swift" | "ts" | "tsx" | "js" | "py" | "c" | "h" | "go") {
+        let col = if ext == "rs" { 0xdf702f } else { p.blue };
+        symbol("chevron.left.forwardslash.chevron.right", r, col);
+    } else {
+        symbol("doc.text", r, p.blue);
+    }
+}
+
 impl App {
     pub fn revision_files(&mut self, parent: &Obj) {
         let p = self.pal;
@@ -52,47 +205,56 @@ impl App {
             parent.bounds(),
             "diff",
             true,
-            self.fraction("diff", 0.4995),
+            self.fraction("diff", 0.41),
             p.paper,
         );
-        let top = child(&left, rect(0., 0., left.w(), 29.), p.bar, FLEX_W);
-        self.filter_strip(&top, false);
         let (summary, files) = self.layout.split(
             &left,
-            rect(0., 29., left.w(), left.h() - 29.),
+            left.bounds(),
             "details",
             false,
-            self.fraction("details", 0.50),
+            self.fraction("details", 0.44),
             p.paper,
         );
         let (sc, tx) = editor(
             &summary,
-            summary.bounds(),
+            rect(8., 6., (summary.w() - 16.).max(40.), (summary.h() - 12.).max(30.)),
             &self.s.detail.description,
             false,
             false,
             p.fg,
-            if p.dark { p.bar } else { p.paper },
+            p.paper,
         );
         sc.resize(FILL);
         set!(tx,setAccessibilityLabel:&*ns("提交详情"));
         set!(sc,setScrollerStyle:0isize);
-        set!(sc,setAutohidesScrollers:false);
+        set!(sc,setAutohidesScrollers:true);
         set!(tx,setDelegate:&*super::target());
         self.layout.keep("description", tx.clone());
-        set!(tx,setTextContainerInset:size(2.,1.));
+        set!(tx,setTextContainerInset:size(6.,6.));
         let container: Obj = send!(tx, textContainer);
         set!(container,setLineFragmentPadding:0.0f64);
-        set!(tx,setFont:&*font(11.4,false));
+        set!(tx,setFont:&*font(12.2,false));
         let storage: Obj = send!(tx, textStorage);
         let mut offset = 0;
         let selected = self.s.selected_commit();
-        for row in self.s.detail.description.lines().take_while(|r| !r.is_empty()).take(8) {
-            if let Some((key, _)) = row.split_once(':') {
+        let mut seen_blank = false;
+        let mut styled_subject = false;
+        for row in self.s.detail.description.lines().take(16) {
+            let len_u16 = row.encode_utf16().count();
+            if row.is_empty() {
+                seen_blank = true;
+            } else if seen_blank && !styled_subject {
+                styled_subject = true;
+                let range = objc2_foundation::NSRange::new(offset, len_u16);
+                set!(storage,addAttribute:&*ns("NSFont"),value:&*font(14.,true),range:range);
+            } else if !seen_blank && let Some((key, _)) = row.split_once(':') {
                 let range = objc2_foundation::NSRange::new(offset, key.encode_utf16().count() + 1);
-                set!(storage,addAttribute:&*ns("NSFont"),value:&*font(11.4,true),range:range);
+                set!(storage,addAttribute:&*ns("NSFont"),value:&*font(12.,true),range:range);
+                set!(storage,addAttribute:&*ns("NSColor"),value:&*color(p.muted),range:range);
             }
-            if let Some(parents) = row.strip_prefix("父级: ")
+            if !seen_blank
+                && let Some(parents) = row.strip_prefix("父级: ")
                 && let Some(commit) = &selected
             {
                 let mut start = offset + "父级: ".encode_utf16().count();
@@ -111,16 +273,16 @@ impl App {
                     start += abbreviated.len() + 1;
                 }
             }
-            offset += row.encode_utf16().count() + 1;
+            offset += len_u16 + 1;
         }
         if let Some(commit) = selected {
             let area: Obj = unsafe {
-                objc2::msg_send![objc2::class!(NSBezierPath),bezierPathWithRect:rect((summary.w()-65.).max(0.),0.,62.,45.)]
+                objc2::msg_send![objc2::class!(NSBezierPath),bezierPathWithRect:rect((summary.w()-68.).max(0.),0.,64.,48.)]
             };
             let exclude: Obj =
                 unsafe { objc2::msg_send![objc2::class!(NSArray),arrayWithObject:&*area] };
             set!(container,setExclusionPaths:&*exclude);
-            let frame = rect((summary.w() - 58.).max(0.), 3., 39., 39.);
+            let frame = rect((summary.w() - 50.).max(0.), 10., 36., 36.);
             let icon = self.portrait(frame, &commit.author, &commit.email);
             icon.tip(&format!(
                 "{} <{}>\n{} 个文件",
@@ -136,11 +298,15 @@ impl App {
             hit.tip(&format!("{} <{}>\n设置本机作者头像", commit.author, commit.email));
             self.layout.keep("authorPortrait", hit);
         }
-        self.list_files(&files, "revisionFiles", self.s.detail.files.clone(), false);
+        let bar = child(&files, rect(0., 0., files.w(), 36.), p.bar, FLEX_W);
+        self.filter_strip(&bar, false);
+        self.list_files(&files, "revisionFiles", self.s.detail.files.clone(), false, 36.);
         self.diff_view(&right);
     }
     fn filter_strip(&mut self, bar: &Obj, work: bool) {
         let p = self.pal;
+        let h = bar.h();
+        let cy = ((h - 24.) / 2.).round();
         let choices = if work {
             vec![
                 "待处理文件，按状态排序",
@@ -154,9 +320,10 @@ impl App {
         } else {
             vec!["按文件状态排序", "按路径排序", "按扩展名排序"]
         };
+        let picker_w = if work { 198. } else { 128. };
         let picker = popup(
             bar,
-            rect(2., 2., if work { 205. } else { 132. }, 25.),
+            rect(8., cy, picker_w, 24.),
             &choices,
             if work { self.s.file_filter } else { self.s.sort },
             if work { "statusFilter" } else { "sort" },
@@ -169,7 +336,7 @@ impl App {
             usize::from(self.cfg.tree) + if multi { 2 * self.cfg.staging_mode.min(2) } else { 0 };
         let view = popup(
             bar,
-            rect(if work { 208. } else { 134. }, 2., 48., 25.),
+            rect(8. + picker_w + 4., cy, 48., 24.),
             if multi { &modes } else { &modes[..2] },
             current,
             "tree",
@@ -180,30 +347,24 @@ impl App {
         let close =
             !work && (self.s.browse_tree || !self.s.compare_to.is_empty() || self.s.revision.len() > 1);
         if close {
-            button(bar, rect(185., 2., 89., 24.), "仅改动文件", "changesOnly");
+            button(bar, rect(8. + picker_w + 56., cy, 88., 24.), "结束对比", "changesOnly");
         }
-        let mut left = if work {
-            262.
-        } else if close {
-            281.
-        } else {
-            188.
-        };
-        if !work && !close && bar.w() > 398. && !self.s.detail.oid.is_empty() {
+        let mut left = 8. + picker_w + 56. + if close { 94. } else { 0. };
+        if !work && !close && bar.w() > 360. && !self.s.detail.oid.is_empty() {
             let n = self.s.detail.files.len();
             let (stat, help) = if let Some(count) = self.s.stats {
-                let label = format!("{n}  文件   +{}  −{}", count.added, count.deleted);
+                let label = format!("{n} 文件  +{} −{}", count.added, count.deleted);
                 let description = format!(
                     "{n} 个文件，新增 {} 行，删除 {} 行，二进制文件 {} 个。点按查看提交统计。",
                     count.added, count.deleted, count.binary
                 );
                 (label, description)
             } else {
-                (format!("{n} 个文件"), "查看提交统计".into())
+                (format!("{n} 文件"), "查看提交统计".into())
             };
-            let width = (bar.w() - left - 104.).clamp(90., 138.);
-            let b = flat(bar, rect(left, 3., width, 22.), &stat, "commitInfo");
-            set!(b,setFont:&*font(11.,false));
+            let width = (bar.w() - left - 104.).clamp(82., 144.);
+            let b = flat(bar, rect(left, cy + 1., width, 22.), &stat, "commitInfo");
+            set!(b,setFont:&*font(11.5,false));
             set!(b,setContentTintColor:&*color(p.muted));
             b.tip(&help);
             set!(b,setAccessibilityLabel:&*ns(&help));
@@ -211,10 +372,10 @@ impl App {
             left += width + 4.;
         }
         if bar.w() > left + 64. {
-            let w = (bar.w() - left - 6.).min(if work { 250. } else { 192. });
+            let w = (bar.w() - left - 10.).min(if work { 246. } else { 184. });
             let find = input(
                 bar,
-                rect(bar.w() - w - 6., 2., w, 24.),
+                rect(bar.w() - w - 10., cy, w, 24.),
                 &self.s.filter,
                 "搜索文件",
                 "filter",
@@ -223,22 +384,19 @@ impl App {
             find.resize(FLEX_W);
             self.layout.keep("filter", find);
         }
-        line(bar, 0., 28., bar.w(), 1., p.line, FLEX_W);
+        line(bar, 0., h - 1., bar.w(), 1., p.line, FLEX_W);
     }
     pub fn work_files(&mut self, parent: &Obj, commit: bool) {
         let p = self.pal;
         let frozen = !self.s.snapshot.operation.is_empty();
-        let top = child(parent, rect(0., 0., parent.w(), 29.), p.bar, FLEX_W);
+        let top_h = if self.log_row_height() <= 29. { 36. } else { 40. };
+        let top = child(parent, rect(0., 0., parent.w(), top_h), p.paper, FLEX_W);
         self.filter_strip(&top, true);
-        let height = if commit { 130_f64.min((parent.h() - 175.).max(100.)) } else { 0. };
-        let y = if frozen { 60. } else { 29. };
+        let height = if commit { 142_f64.min((parent.h() - 170.).max(108.)) } else { 0. };
+        let banner_h = 34.;
+        let y = if frozen { top_h + banner_h } else { top_h };
         if frozen {
-            let state = child(
-                parent,
-                rect(0., 29., parent.w(), 31.),
-                if p.dark { 0x65470e } else { 0xffedc1 },
-                FLEX_W,
-            );
+            let state = child(parent, rect(0., top_h, parent.w(), banner_h), p.select, FLEX_W);
             let operation = match self.s.snapshot.operation.as_str() {
                 "bisect" => "二分查找",
                 "histedit" => "历史编辑",
@@ -250,17 +408,16 @@ impl App {
                 "unshelve" => "恢复搁置",
                 other => other,
             };
-            text(
-                &state,
-                rect(10., 5., (state.w() - 308.).max(132.), 22.),
-                &format!("{operation}正在进行中"),
-                13.,
-                p.fg,
-                true,
-            );
+            let conflict_n = self.s.snapshot.files.iter().filter(|f| f.conflict).count();
+            let detail = if conflict_n > 0 {
+                format!("{operation} 进行中  ·  {conflict_n} 个冲突待解决")
+            } else {
+                format!("{operation} 进行中  ·  等待继续")
+            };
+            text(&state, rect(14., 7., (state.w() - 318.).max(132.), 20.), &detail, 12.5, p.fg, true);
             let action = if self.s.snapshot.operation == "bisect" {
                 ("跳过当前提交", "skip")
-            } else if self.s.snapshot.files.iter().any(|f| f.conflict) {
+            } else if conflict_n > 0 {
                 ("解决冲突…", "resolve")
             } else {
                 ("重开冲突…", "reopenConflict")
@@ -269,17 +426,18 @@ impl App {
                 [("继续", "continue"), ("终止…", "abort"), action].into_iter().enumerate()
             {
                 let b =
-                    button(&state, rect(state.w() - 296. + n as f64 * 98., 3., 94., 25.), label, key);
+                    button(&state, rect(state.w() - 302. + n as f64 * 98., 5., 92., 24.), label, key);
                 b.resize(RIGHT);
                 b.enable(self.enabled(key));
             }
+            line(&state, 0., banner_h - 1., state.w(), 1., p.line, FLEX_W);
         }
         let (list, right) = self.layout.split(
             parent,
-            rect(0., y, parent.w(), parent.h() - height - y),
+            rect(0., y, parent.w(), (parent.h() - height - y).max(80.)),
             "diff",
             true,
-            self.fraction("diff", 0.4995),
+            self.fraction("diff", 0.41),
             p.paper,
         );
         let git = self.git();
@@ -304,9 +462,9 @@ impl App {
         let automatic = git && self.cfg.staging_mode == 2;
         let fraction = if automatic {
             let n = files.iter().filter(|f| f.staged()).count() as f64;
-            ((30. + 24. * n) / list.h().max(1.)).clamp(0.15, 0.80)
+            ((36. + 30. * n) / list.h().max(1.)).clamp(0.18, 0.78)
         } else {
-            self.fraction("stage", 0.50)
+            self.fraction("stage", 0.46)
         };
         let (up, down) = self.layout.split(
             &list,
@@ -329,48 +487,56 @@ impl App {
                 .cloned()
                 .collect::<Vec<_>>();
             let title = match (git, staged) {
-                (true, true) => "已暂存文件",
+                (true, true) => "已暂存",
                 (true, false) if self.s.file_filter == 6 => "工作区文件",
-                (true, false) => "未暂存文件",
-                (false, true) => "待提交文件",
-                (false, false) => "其他文件",
+                (true, false) => "未暂存",
+                (false, true) => "已选择",
+                (false, false) => "未选择",
             };
-            let bar = child(host, rect(0., 0., host.w(), 29.), p.bar, FLEX_W);
-            let title_label = text(
-                &bar,
-                rect(4., 6., (bar.w() - 197.).max(50.), 18.),
-                &format!("{} ({})", title, entries.len()),
-                11.7,
-                p.fg,
-                false,
+            let bar_h = 34.;
+            let bar = child(host, rect(0., 0., host.w(), bar_h), p.bar, FLEX_W);
+            let n_files = entries.len();
+            let header_view = canvas(
+                rect(12., 0., (bar.w() - 196.).max(80.), bar_h),
+                Rc::new(move |r, _| {
+                    print(rect(0., 0., 72., r.size.height), title, &font(12., true), p.fg, 0);
+                    let count_str = n_files.to_string();
+                    let tw = (title.chars().count() as f64 * 12.5 + 8.).max(44.);
+                    let bw = (12. + count_str.len() as f64 * 6.).max(20.);
+                    let br = rect(tw, (r.size.height - 18.) / 2., bw, 18.);
+                    round(br, 9., p.soft);
+                    print(br, &count_str, &font(11., true), p.muted, 1);
+                }),
             );
-            title_label.resize(FLEX_W);
-            title_label.tip(&format!("{} 个文件", entries.len()));
+            header_view.resize(FLEX_W);
+            header_view.tip(&format!("{n_files} 个文件"));
+            bar.add(&header_view);
             let verbs = match (git, staged) {
                 (true, true) => ["取消全部", "取消暂存所选"],
                 (true, false) => ["全部暂存", "暂存所选"],
-                (false, true) => ["移出全部", "移出所选"],
-                (false, false) => ["选中全部", "选中所选"],
+                (false, true) => ["全不选", "移出所选"],
+                (false, false) => ["全选", "选中所选"],
             };
             let key = if staged { "staged" } else { "pending" };
             let any = entries.iter().any(|f| !f.whole());
-            self.list_files(host, key, entries, true);
+            self.list_files(host, key, entries, true, bar_h);
             let selected = self.chosen_files(key, false).iter().any(|f| !f.whole());
-            for (j, key) in (if staged { ["unstageAll", "unstage"] } else { ["stageAll", "stage"] })
+            for (j, cmd_key) in (if staged { ["unstageAll", "unstage"] } else { ["stageAll", "stage"] })
                 .into_iter()
                 .enumerate()
             {
                 let (x, w) = match (staged, j) {
-                    (true, 0) => (190., 72.),
-                    (true, _) => (108., 102.),
-                    (_, 0) => (162., 58.),
-                    (_, _) => (94., 88.),
+                    (true, 0) => (186., 70.),
+                    (true, _) => (110., 102.),
+                    (_, 0) => (162., 62.),
+                    (_, _) => (94., 86.),
                 };
-                let b = button(&bar, rect(bar.w() - x, 4., w, 21.), verbs[j], key);
+                let b = flat(&bar, rect(bar.w() - x, 6., w, 22.), verbs[j], cmd_key);
+                set!(b, setContentTintColor: &*color(p.blue));
                 b.resize(RIGHT);
                 b.enable(!self.tasks.busy(&self.root()) && if j == 0 { any } else { selected });
             }
-            line(&bar, 0., 28., bar.w(), 1., p.line, FLEX_W);
+            line(&bar, 0., bar_h - 1., bar.w(), 1., p.line, FLEX_W);
         }
         self.diff_view(&right);
         if commit {
@@ -396,26 +562,28 @@ impl App {
             entries.push(f)
         }
         let p = self.pal;
-        let bar = child(host, rect(0., 0., host.w(), 29.), p.bar, FLEX_W);
+        let bar_h = 34.;
+        let bar = child(host, rect(0., 0., host.w(), bar_h), p.bar, FLEX_W);
         let n = entries.iter().filter(|f| f.pending() && !f.whole()).count();
         text(
             &bar,
-            rect(6., 5., (bar.w() - 158.).max(75.), 20.),
-            &format!("已暂存 {staged}  ·  待处理 {n}"),
-            11.8,
+            rect(12., 7., (bar.w() - 166.).max(75.), 20.),
+            &format!("已暂存 {staged}  ·  未暂存 {n}"),
+            12.,
             p.fg,
-            false,
+            true,
         )
         .resize(FLEX_W);
         for (offset, title, key, count) in
-            [(151., "取消全部", "unstageAll", staged), (79., "全部暂存", "stageAll", n)]
+            [(154., "取消全部", "unstageAll", staged), (80., "全部暂存", "stageAll", n)]
         {
-            let b = button(&bar, rect(bar.w() - offset, 4., 72., 21.), title, key);
+            let b = flat(&bar, rect(bar.w() - offset, 6., 70., 22.), title, key);
+            set!(b, setContentTintColor: &*color(p.blue));
             b.resize(RIGHT);
             b.enable(count > 0 && !self.tasks.busy(&self.root()));
         }
-        line(&bar, 0., 28., bar.w(), 1., p.line, FLEX_W);
-        self.list_files(host, "combined", entries, true);
+        line(&bar, 0., bar_h - 1., bar.w(), 1., p.line, FLEX_W);
+        self.list_files(host, "combined", entries, true, bar_h);
     }
     fn commit_area(&mut self, parent: &Obj, h: f64) {
         let p = self.pal;
@@ -431,26 +599,56 @@ impl App {
         };
         let user = user.to_string();
         let (name, email) = user.split_once(" <").unwrap_or((&user, ""));
-        let icon = self.portrait(rect(10., 11., 25., 25.), name, email.trim_end_matches('>'));
+        let email_clean = email.trim_end_matches('>');
+        let icon = self.portrait(rect(14., 9., 22., 22.), name, email_clean);
         host.add(&icon);
-        text(&host, rect(41., 11., w - 260., 21.), &user, 12.5, p.fg, true).resize(FLEX_W);
-        overlay(&host, rect(9., 7., (w - 308.).max(150.), 24.), "本次提交作者", "author")
+        let name_face = font(12.5, true);
+        let name_dim: NSSize = send!(ns(name), sizeWithAttributes: &*attributes(&name_face, p.fg));
+        let name_w = (name_dim.width.ceil() + 6.).clamp(36., 200.);
+        text(&host, rect(42., 10., name_w, 20.), name, 12.5, p.fg, true);
+        if !email_clean.is_empty() {
+            text(
+                &host,
+                rect(46. + name_w, 10., (w - 260. - name_w).max(60.), 20.),
+                email_clean,
+                12.,
+                p.muted,
+                false,
+            )
             .resize(FLEX_W);
-        let messages = button(&host, rect(w - 172., 7., 33., 25.), "◷", "messages");
+        }
+        overlay(&host, rect(12., 7., (w - 280.).max(150.), 26.), "本次提交作者", "author")
+            .resize(FLEX_W);
+        let messages = button(&host, rect(w - 178., 7., 34., 24.), "◷", "messages");
         messages.resize(RIGHT);
         self.layout.keep("messages", messages);
-        let btn = button(
+        let opt_btn = button(
             &host,
-            rect(w - 136., 7., 129., 25.),
+            rect(w - 140., 7., 126., 24.),
             if self.s.amend { "修改上次提交 ▾" } else { "提交选项 ▾" },
             "commitOptions",
         );
-        btn.resize(RIGHT);
-        self.layout.keep("commitOptions", btn);
-        let box_ = child(&host, rect(40., 38., w - 50., h - 75.), p.line, FLEX_W);
+        opt_btn.resize(RIGHT);
+        self.layout.keep("commitOptions", opt_btn);
+        let box_r = rect(14., 38., (w - 28.).max(120.), (h - 78.).max(44.));
+        let box_ = canvas(
+            box_r,
+            Rc::new(move |r, _| {
+                round(r, 7., p.paper);
+                stroke_round(
+                    rect(0.5, 0.5, r.size.width - 1., r.size.height - 1.),
+                    7.,
+                    1.,
+                    p.line,
+                    1.0,
+                );
+            }),
+        );
+        box_.resize(FLEX_W);
+        host.add(&box_);
         // Preserve the live text storage, scroll position and undo registrations
         // across async status updates. A new message starts its own undo history.
-        let frame = rect(1., 1., box_.w() - 2., box_.h() - 2.);
+        let frame = rect(3., 3., (box_r.size.width - 6.).max(60.), (box_r.size.height - 6.).max(32.));
         let (sc, draft) = if let Some((sc, draft)) =
             self.s.draft_view.take().filter(|(_, v)| contents(v) == self.s.draft)
         {
@@ -459,11 +657,14 @@ impl App {
             sc.bg(p.paper);
             set!(draft,setMinSize:size(0.,frame.size.height));
             draft.bg(p.paper);
+            set!(draft,setFont:&*font(13.,false));
             set!(draft,setTextColor:&*color(p.fg));
             box_.add(&sc);
             (sc, draft)
         } else {
-            editor(&box_, frame, &self.s.draft, true, false, p.fg, p.paper)
+            let (sc, draft) = editor(&box_, frame, &self.s.draft, true, false, p.fg, p.paper);
+            set!(draft,setFont:&*font(13.,false));
+            (sc, draft)
         };
         self.s.draft_view = Some((sc.clone(), draft.clone()));
         sc.resize(FLEX_W);
@@ -480,7 +681,7 @@ impl App {
         let can_push = !snap.remotes.is_empty() && snap.branch != "(detached)";
         let push = check(
             &host,
-            rect(39., h - 31., (w - 250.).max(180.), 24.),
+            rect(14., h - 32., (w - 220.).max(160.), 24.),
             &format!("提交后立即推送到 {branch}"),
             can_push && self.s.push,
             "commitPush",
@@ -488,16 +689,31 @@ impl App {
         push.enable(can_push);
         push.resize(FLEX_W);
         self.layout.keep("commitPush", push);
-        let b = button(
-            &host,
-            rect(w - 103., h - 32., 91., 23.),
-            if self.s.amend { "修改提交" } else { "提交" },
-            "commit",
+        let staged_n = if self.git() { snap.count(true) } else { self.s.hg_selected.len() };
+        let commit_label = if self.s.amend {
+            "修改提交".to_owned()
+        } else if staged_n > 0 {
+            format!("提交 ({staged_n})")
+        } else {
+            "提交".to_owned()
+        };
+        let enabled = !self.tasks.busy(&self.root()) && !snap.files.iter().any(|f| f.conflict);
+        let btn_w = 96.;
+        let commit_title = commit_label.clone();
+        let pill = canvas(
+            rect(w - btn_w - 14., h - 34., btn_w, 28.),
+            Rc::new(move |r, _| {
+                round(r, 9., if enabled { p.accent } else { p.soft });
+                print(r, &commit_title, &font(12.5, true), if enabled { 0xffffff } else { p.hint }, 1);
+            }),
         );
-        b.resize(RIGHT);
-        b.enable(!self.tasks.busy(&self.root()) && !self.s.snapshot.files.iter().any(|f| f.conflict));
+        pill.resize(RIGHT);
+        host.add(&pill);
+        let b = overlay(&pill, pill.bounds(), &commit_label, "commit");
+        b.enable(enabled);
+        self.layout.keep("commit", b);
     }
-    fn list_files(&mut self, parent: &Obj, key: &str, mut files: Vec<File>, work: bool) {
+    fn list_files(&mut self, parent: &Obj, key: &str, mut files: Vec<File>, work: bool, y: f64) {
         let p = self.pal;
         let term = self.s.filter.to_lowercase();
         if !work && !term.is_empty() {
@@ -545,19 +761,18 @@ impl App {
             } else {
                 self.s.file.as_ref().is_some_and(|f| self.s.hg_selected.contains(&f.path) == staged)
             });
-        let y = if work { 29. } else { 0. };
+        let row_h = if self.log_row_height() <= 29. { 26. } else { 30. };
         let t = Table::new(
             parent,
-            rect(0., y, parent.w(), parent.h() - y),
+            rect(0., y, parent.w(), (parent.h() - y).max(20.)),
             key,
-            24.,
+            row_h,
             p.files,
             outline,
             true,
         );
         t.scroll.resize(FILL);
         let rows = list.clone();
-        let focused = !work && self.last_table == key;
         t.load(
             list.len(),
             outline.then_some(tree),
@@ -573,14 +788,11 @@ impl App {
                 }
             },
             move |i, r, on| {
+                let h = r.size.height;
+                let w = r.size.width;
                 if on {
-                    fill(r, if focused { p.select } else { p.bar });
-                    if !focused {
-                        fill(rect(0., 0., r.size.width, 1.), p.line);
-                        fill(rect(0., r.size.height - 1., r.size.width, 1.), p.line)
-                    }
+                    fill(r, p.select);
                 }
-                let on = on && focused;
                 let f = &rows[i];
                 let staged = staged || combined && f.staged();
                 let code = if f.conflict {
@@ -590,45 +802,64 @@ impl App {
                 } else {
                     f.work
                 };
-                let fg = if on { p.selected_text } else { p.fg };
+                let fg = p.fg;
                 if code == '/' {
-                    symbol("folder", rect(4., 4., 16., 16.), fg)
+                    symbol("folder", rect(12., (h - 15.) / 2., 15., 15.), p.blue);
                 } else {
-                    file_badge(10., 5., code);
+                    file_kind_icon(&f.path, rect(12., (h - 15.) / 2., 15., 15.), p);
                 }
-                let name = if outline {
-                    path_label(std::path::Path::new(f.path.file_name().unwrap_or_default()))
+                let action_space = if work && code != '/' && !f.whole() { 26. } else { 0. };
+                let badge_space = if code == '/' { 8. } else { 28. };
+                let text_right = (w - action_space - badge_space - 6.).max(40.);
+                if outline {
+                    let name = path_label(std::path::Path::new(f.path.file_name().unwrap_or_default()));
+                    print(rect(34., 0., text_right - 34., h), &name, &font(12.5, false), fg, 0);
                 } else {
-                    f.name()
-                };
-                print(
-                    rect(33., 0., r.size.width - 56., r.size.height),
-                    &name,
-                    &font(12., false),
-                    fg,
-                    0,
-                );
+                    let base = path_label(std::path::Path::new(f.path.file_name().unwrap_or_default()));
+                    let dir = f
+                        .path
+                        .parent()
+                        .filter(|d| !d.as_os_str().is_empty())
+                        .map(path_label)
+                        .unwrap_or_default();
+                    let name_face = font(12.5, false);
+                    let dim: NSSize =
+                        send!(ns(&base), sizeWithAttributes: &*attributes(&name_face, fg));
+                    let name_w = dim.width.ceil().min((text_right - 34.).max(0.));
+                    print(rect(34., 0., name_w + 2., h), &base, &name_face, fg, 0);
+                    if !dir.is_empty() && 34. + name_w + 18. < text_right {
+                        print(
+                            rect(34. + name_w + 8., 0., text_right - 34. - name_w - 8., h),
+                            &dir,
+                            &font(11., false),
+                            p.muted,
+                            0,
+                        );
+                    }
+                }
+                if code != '/' {
+                    file_badge(w - action_space - 24., (h - 17.) / 2., code, p);
+                }
                 if work && code != '/' && !f.whole() {
                     if combined {
-                        let x = r.size.width - 22.;
-                        round(rect(x, 5., 14., 14.), 3., if staged { p.blue } else { p.muted });
+                        let x = w - 24.;
+                        let y0 = (h - 15.) / 2.;
+                        round(rect(x, y0, 15., 15.), 4., if staged { p.accent } else { p.line });
                         if staged {
-                            print(rect(x, 4., 14., 16.), "✓", &font(11., true), 0xffffff, 1)
+                            print(rect(x, y0 - 1., 15., 16.), "✓", &font(11., true), 0xffffff, 1)
                         } else {
-                            round(rect(x + 1., 6., 12., 12.), 2., p.paper)
+                            round(rect(x + 1.5, y0 + 1.5, 12., 12.), 3., p.paper)
                         }
                         return;
                     }
-                    round(
-                        rect(r.size.width - 21., 5., 14., 14.),
-                        2.,
-                        if p.dark { p.line } else { 0xeeeeee },
-                    );
+                    let bx = w - 24.;
+                    let by = (h - 18.) / 2.;
+                    round(rect(bx, by, 18., 18.), 5., p.soft);
                     print(
-                        rect(r.size.width - 23., 1., 19., 22.),
+                        rect(bx, by - 1., 18., 20.),
                         if staged { "−" } else { "+" },
-                        &font(16., true),
-                        if on { fg } else { p.muted },
+                        &font(14., true),
+                        p.muted,
                         1,
                     );
                 }
@@ -729,20 +960,21 @@ impl App {
         self.layout.table(key, t);
     }
 }
-pub fn file_badge(x: f64, y: f64, c: char) {
+pub fn file_badge(x: f64, y: f64, c: char, p: Palette) {
     let (glyph, rgb) = match c {
-        '=' => ("✓", 0x7c94a9),
-        'A' => ("+", 0x289445),
-        'D' => ("−", 0xc94944),
-        '?' => ("?", 0x91a0b0),
-        '!' => ("×", 0x93979d),
-        'R' | 'C' => ("↗", 0x4079bd),
-        'U' => ("!", 0xcf532b),
-        _ => ("╱", 0xffab00),
+        '=' => ("=", p.muted),
+        'A' => ("A", p.green),
+        'D' => ("D", p.red),
+        '?' => ("?", p.muted),
+        '!' => ("!", p.muted),
+        'R' => ("R", p.blue),
+        'C' => ("C", p.blue),
+        'U' => ("U", p.red),
+        _ => ("M", p.amber),
     };
-    let b = rect(x, y, 14., 14.);
-    round(b, 3., rgb);
-    print(b, glyph, &font(11., true), 0xffffff, 1);
+    let b = rect(x, y, 17., 17.);
+    round_alpha(b, 4., rgb, if p.dark { 0.22 } else { 0.13 });
+    print(b, glyph, &mono(10.5), rgb, 1);
 }
 
 impl App {
@@ -754,7 +986,7 @@ impl App {
             && !self.s.patch.binary
             && self.s.patch.lines.iter().any(|line| line.kind == LineKind::Hunk)
     }
-    fn diff_view(&mut self, parent: &Obj) {
+    pub(super) fn diff_view(&mut self, parent: &Obj) {
         let p = self.pal;
         if self.s.file.is_none() {
             let msg = if self.page == Page::Status && self.s.initialized && !self.s.changed() {
@@ -762,41 +994,99 @@ impl App {
             } else {
                 "选择文件查看差异"
             };
-            let label = text(
-                parent,
-                rect(0., parent.h() / 2. - 12., parent.w(), 25.),
-                msg,
-                14.,
-                p.muted,
-                false,
+            let empty = canvas(
+                parent.bounds(),
+                Rc::new(move |r, _| {
+                    let cy = r.size.height / 2.;
+                    symbol("doc.text", rect(r.size.width / 2. - 14., cy - 34., 28., 28.), p.muted);
+                    print(rect(16., cy, r.size.width - 32., 24.), msg, &font(14., true), p.fg, 1);
+                }),
             );
-            set!(label,setAlignment:1isize);
-            label.resize(FLEX_W | 8 | 32);
+            empty.resize(FILL);
+            parent.add(&empty);
             return;
         }
-        let bar = child(parent, rect(0., 0., parent.w(), 29.), p.bar, FLEX_W);
+        let bar_h = 40.;
+        let bar = child(parent, rect(0., 0., parent.w(), bar_h), p.paper, FLEX_W);
         if let Some(f) = self.s.file.as_ref() {
-            let code = if f.conflict {
-                'U'
-            } else if self.s.source == Source::Work || f.index == '\0' {
-                f.work
-            } else {
-                f.index
-            };
-            let badge = canvas(rect(4., 7., 15., 15.), Rc::new(move |_, _| file_badge(0., 0., code)));
-            bar.add(&badge)
+            let path = f.path.clone();
+            let icon = canvas(
+                rect(14., (bar_h - 16.) / 2., 16., 16.),
+                Rc::new(move |r, _| file_kind_icon(&path, r, p)),
+            );
+            bar.add(&icon)
         }
         let name = self.s.file.as_ref().map(|f| path_label(&f.path)).unwrap_or_else(|| "差异".into());
-        let label = text(&bar, rect(23., 6., bar.w() - 141., 19.), &name, 11.6, p.fg, false);
+        let added_n = self.s.patch.lines.iter().filter(|l| l.kind == LineKind::Added).count();
+        let removed_n = self.s.patch.lines.iter().filter(|l| l.kind == LineKind::Deleted).count();
+        let stats_w = if added_n > 0 || removed_n > 0 { 84. } else { 0. };
+        let controls_w = 136.;
+        let label = text(
+            &bar,
+            rect(36., (bar_h - 19.) / 2., (bar.w() - 44. - controls_w - stats_w).max(60.), 19.),
+            &name,
+            12.5,
+            p.fg,
+            true,
+        );
         label.resize(FLEX_W);
         label.tip(&name);
-        for (i, (s, key)) in [("⚙ ▾", "diffOptions"), ("•••", "fileMenu")].into_iter().enumerate()
-        {
-            let b = button(&bar, rect(bar.w() - 104. + i as f64 * 44., 3., 43., 23.), s, key);
-            b.resize(RIGHT);
-            self.layout.keep(key, b);
+        if stats_w > 0. {
+            let stat_view = canvas(
+                rect(bar.w() - controls_w - stats_w - 4., 0., stats_w, bar_h),
+                Rc::new(move |r, _| {
+                    let plus = format!("+{added_n}");
+                    let minus = format!("−{removed_n}");
+                    print(
+                        rect(0., 0., r.size.width / 2. - 2., r.size.height),
+                        &plus,
+                        &font(12., true),
+                        p.green,
+                        2,
+                    );
+                    print(
+                        rect(r.size.width / 2. + 2., 0., r.size.width / 2. - 4., r.size.height),
+                        &minus,
+                        &font(12., true),
+                        p.red,
+                        0,
+                    );
+                }),
+            );
+            stat_view.resize(RIGHT);
+            bar.add(&stat_view);
         }
-        line(&bar, 0., 28., bar.w(), 1., p.line, FLEX_W);
+        line(&bar, bar.w() - controls_w, (bar_h - 18.) / 2., 1., 18., p.line, RIGHT);
+        let cy = ((bar_h - 24.) / 2.).round();
+        let gear = button(&bar, rect(bar.w() - 128., cy, 42., 24.), "⚙ ▾", "diffOptions");
+        gear.resize(RIGHT);
+        self.layout.keep("diffOptions", gear);
+        let more = button(&bar, rect(bar.w() - 82., cy, 40., 24.), "•••", "fileMenu");
+        more.resize(RIGHT);
+        self.layout.keep("fileMenu", more);
+        let expanded = self.s.full_diff;
+        let exp_view = canvas(
+            rect(bar.w() - 38., cy, 26., 24.),
+            Rc::new(move |_, _| {
+                let sf = if expanded {
+                    "arrow.down.right.and.arrow.up.left"
+                } else {
+                    "arrow.up.left.and.arrow.down.right"
+                };
+                symbol(sf, rect(5., 4., 16., 16.), p.muted);
+            }),
+        );
+        exp_view.resize(RIGHT);
+        super::art::hover_on_visible_row(&exp_view);
+        bar.add(&exp_view);
+        let exp_btn = overlay(
+            &exp_view,
+            exp_view.bounds(),
+            if expanded { "退出放大" } else { "放大差异" },
+            "expand",
+        );
+        self.layout.keep("expand", exp_btn);
+        line(&bar, 0., bar_h - 1., bar.w(), 1., p.line, FLEX_W);
         if self.s.annotations.is_some() {
             self.annotation_view(parent);
             return;
@@ -815,16 +1105,18 @@ impl App {
             } else {
                 "没有可显示的文本差异"
             };
-            let l = text(parent, rect(9., 47., parent.w() - 20., 23.), msg, 12., p.muted, false);
+            let l =
+                text(parent, rect(16., bar_h + 18., parent.w() - 32., 23.), msg, 12.5, p.muted, false);
             l.resize(FLEX_W);
             return;
         }
-        let line_h = self.cfg.font_size + 2.;
-        let y = if patch.truncated { 54. } else { 29. };
+        let font_size = self.cfg.font_size;
+        let line_h = (font_size * 1.68).round().max(18.);
+        let y = if patch.truncated { bar_h + 26. } else { bar_h };
         if patch.truncated {
             text(
                 parent,
-                rect(10., 31., parent.w() - 15., 20.),
+                rect(14., bar_h + 4., parent.w() - 24., 20.),
                 "差异已截断，请使用外部比较查看完整内容。",
                 12.,
                 p.muted,
@@ -833,7 +1125,7 @@ impl App {
         }
         let table = Table::new(
             parent,
-            rect(0., y, parent.w(), parent.h() - y),
+            rect(0., y, parent.w(), (parent.h() - y).max(20.)),
             "diff",
             line_h,
             p.code,
@@ -843,18 +1135,18 @@ impl App {
         table.scroll.resize(FILL);
         let mut ids = vec![];
         let mut longest = 0.0f64;
-        let font_size = self.cfg.font_size;
-        let face = mono(font_size - 0.5);
-        let numbers = mono(font_size - 1.5);
+        let face = mono(font_size);
+        let numbers = mono((font_size - 1.).max(9.));
         let spaces = self.cfg.visible_spaces;
         let wrap = self.cfg.wrap_diff;
         let count = patch.lines.iter().filter_map(|l| l.old.max(l.new)).max().unwrap_or(1);
         let attr = attributes(&face, p.fg);
         let num_width: NSSize =
             send!(ns(&count.to_string()),sizeWithAttributes:&*attributes(&numbers,p.fg));
-        let column = 31f64.max(num_width.width.ceil() + 5.).min((parent.w() - 70.) / 2.);
+        let column = 36f64.max(num_width.width.ceil() + 10.).min((parent.w() - 90.) / 2.);
+        let sign_w = 22.;
         let gutter = 2. * column + 1.;
-        let available = (parent.w() - gutter - 6.).max(30.);
+        let available = (parent.w() - gutter - sign_w - 10.).max(30.);
         let advance = |text: &str| {
             let measured: NSSize = send!(ns(text),sizeWithAttributes:&*attr);
             measured.width
@@ -903,7 +1195,7 @@ impl App {
                     ),
                 );
             }
-            let mut height = if header { line_h + 10. } else { line_h };
+            let mut height = if header { (line_h + 10.).max(30.) } else { line_h };
             if wrap && !header {
                 let bytes = patch.line(idx);
                 if (bytes.len() as f64 * widths.latin * 1.5 > available || bytes.contains(&b'\t'))
@@ -911,7 +1203,7 @@ impl App {
                 {
                     let s = ns(&code_text(patch.text(idx), spaces));
                     let estimate: Rect = send!(s,boundingRectWithSize:size(available,1e7),options:3usize,attributes:&*attr,context:Option::<&objc2::runtime::AnyObject>::None);
-                    height = height.max(estimate.size.height.ceil());
+                    height = height.max(estimate.size.height.ceil() + 4.);
                 }
             }
             styles.push(RowStyle { height, color: None, disclosure: false });
@@ -930,41 +1222,108 @@ impl App {
         if wrap {
             set!(table.scroll,setHasHorizontalScroller:false)
         } else {
-            table.width(parent.w().max(gutter + 17. + longest));
+            table.width(parent.w().max(gutter + sign_w + 20. + longest));
         }
         let viewport = table.watch_horizontal_scroll();
-        table.load(ids.len(),None,move|i|original.text(names[i]),move|row,r,on|{
-            let i=ids[row];let l=&patch.lines[i];
-            let fg=if on{p.selected_text}else{p.fg};
-            let muted=if on{fg}else{p.muted};
-            let bg=if on{p.select}else{match l.kind{LineKind::Added=>p.added,LineKind::Deleted=>p.removed,LineKind::Hunk=>p.bar,_=>p.code}};
-            fill(r,bg);
-            let h=r.size.height;
-            let (left,visible)=viewport.get();
-            if l.kind==LineKind::Hunk{
-                if !on{fill(r,p.paper)}
-                fill(rect(left+gutter,0.,1.,h),p.line);fill(rect(0.,h-1.,r.size.width,1.),p.line);
-                print(rect(left+gutter+5.,0.,(visible-gutter-106.).max(10.),h),&headings[&row],&font(font_size,false),muted,0);
-                if editable{
-                    let b=hunk_button(left+visible,h);
-                    round(b,2.,if p.dark{0x495769}else{0xe0e3e8});
-                    print(b,action,&font(10.5,false),p.fg,1)
+        table.load(
+            ids.len(),
+            None,
+            move |i| original.text(names[i]),
+            move |row, r, on| {
+                let i = ids[row];
+                let l = &patch.lines[i];
+                let h = r.size.height;
+                let (left, visible) = viewport.get();
+                if l.kind == LineKind::Hunk {
+                    if on {
+                        fill(r, p.select);
+                    } else {
+                        fill(r, p.paper);
+                        fill_alpha(r, p.blue, if p.dark { 0.14 } else { 0.07 });
+                    }
+                    fill(rect(0., h - 1., r.size.width, 1.), p.line);
+                    print(
+                        rect(left + 14., 0., (visible - 124.).max(40.), h),
+                        &headings[&row],
+                        &mono(11.5),
+                        p.blue,
+                        0,
+                    );
+                    if editable {
+                        let b = hunk_button(left + visible, h);
+                        round(b, 6., p.paper);
+                        stroke_round(
+                            rect(
+                                b.origin.x + 0.5,
+                                b.origin.y + 0.5,
+                                b.size.width - 1.,
+                                b.size.height - 1.,
+                            ),
+                            6.,
+                            1.,
+                            p.line,
+                            1.0,
+                        );
+                        print(b, action, &font(11.5, false), p.fg, 1)
+                    }
+                    return;
                 }
-                return
-            }
-            let code=code_text(patch.text(i),spaces);
-            if wrap&&h>line_h{
-                let b=rect(gutter+3.,0.,available,h);
-                set!(ns(&code),drawWithRect:b,options:3usize,attributes:&*attributes(&face,fg),context:Option::<&objc2::runtime::AnyObject>::None);
-            }else{
-                print(rect(gutter+3.,0.,r.size.width-gutter-3.,h),&code,&face,fg,0);
-            }
-            fill(rect(left,0.,gutter,h),if on{bg}else{p.paper});
-            for (j,v) in [l.old,l.new].into_iter().enumerate(){
-                if let Some(n)=v{print(rect(left+j as f64*column+2.,0.,column-1.,line_h),&n.to_string(),&numbers,muted,0);}
-            }
-            fill(rect(left+gutter,0.,1.,h),p.line);
-        });
+                let bg = if on {
+                    p.select
+                } else {
+                    match l.kind {
+                        LineKind::Added => p.added,
+                        LineKind::Deleted => p.removed,
+                        _ => p.code,
+                    }
+                };
+                fill(r, bg);
+                let raw_text = patch.text(i);
+                let (sign_ch, body_raw) = match l.kind {
+                    LineKind::Added => {
+                        ("+", raw_text.strip_prefix('+').unwrap_or(&raw_text).to_owned())
+                    }
+                    LineKind::Deleted => {
+                        ("−", raw_text.strip_prefix('-').unwrap_or(&raw_text).to_owned())
+                    }
+                    LineKind::Context => {
+                        (" ", raw_text.strip_prefix(' ').unwrap_or(&raw_text).to_owned())
+                    }
+                    _ => (" ", raw_text),
+                };
+                let code = code_text(body_raw, spaces);
+                let code_x = gutter + sign_w;
+                let code_rect = if wrap && h > line_h {
+                    rect(code_x, 2., available, h - 2.)
+                } else {
+                    rect(code_x, 0., (r.size.width - code_x - 6.).max(0.), h)
+                };
+                draw_syntax_line(code_rect, &code, &face, p, wrap, line_h);
+                // Line-number gutter pinned to viewport left.
+                fill(rect(left, 0., gutter, h), if on { p.select } else { p.soft });
+                if on {
+                    fill(rect(left, 0., 3., h), p.blue);
+                }
+                for (j, v) in [l.old, l.new].into_iter().enumerate() {
+                    if let Some(n) = v {
+                        print(
+                            rect(left + j as f64 * column + 2., 0., column - 8., line_h),
+                            &n.to_string(),
+                            &numbers,
+                            p.code_ln,
+                            2,
+                        );
+                    }
+                }
+                fill(rect(left + gutter, 0., 1., h), p.line);
+                let sign_col = match l.kind {
+                    LineKind::Added => p.green,
+                    LineKind::Deleted => p.red,
+                    _ => p.code_ln,
+                };
+                print(rect(left + gutter + 1., 0., sign_w, line_h), sign_ch, &face, sign_col, 1);
+            },
+        );
         let mut cmds = vec![];
         if editable {
             cmds.extend([("处理选中行", "applyLines"), ("处理整个差异块", "applyHunk")]);

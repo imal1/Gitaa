@@ -694,7 +694,7 @@ def hundred_thousand_commits():
         ), controls
 
     item = r["compact"]
-    assert item["scrollY"] <= item["row"] * 19 < item["scrollY"] + item["frames"]["log"][3]
+    assert item["scrollY"] <= item["row"] * 29 < item["scrollY"] + item["frames"]["log"][3]
     separated(
         r["compact"], ["branchFilter", "withRemote", "order", "latest", "previousPage", "more", "jump"]
     )
@@ -1229,7 +1229,7 @@ def fetch_preserves_deep_selection():
     )
     a, b = r["before"], r["after"]
     assert a["detail"] == anchor == b["detail"] and b["offset"] + b["row"] == 1488
-    assert abs((a["scrollY"] - 19 * a["row"]) - (b["scrollY"] - 19 * b["row"])) <= 2
+    assert abs((a["scrollY"] - 33 * a["row"]) - (b["scrollY"] - 33 * b["row"])) <= 2
     r = run("deep-restart", None, [show("restored")], config="deep")
     assert r["restored"]["detail"] == anchor
     assert abs(b["scrollY"] - r["restored"]["scrollY"]) <= 2
@@ -2137,14 +2137,14 @@ def finder_service_multiple_urls():
 @test
 def resize_history_native_mouse():
     p = init("columns")
-    r = run("columns", p, [{"headerDrag": 81, "dx": 61}, {"headerDrag": 747, "dx": -40}, shot("wider")])
-    assert r["wider"]["columns"]["log.graph"] == 142 and r["wider"]["columns"]["log.date"] == 155
+    r = run("columns", p, [{"headerDrag": 96, "dx": 61}, {"headerDrag": 900, "dx": -40}, shot("wider")])
+    assert r["wider"]["columns"]["log.graph"] == 157 and r["wider"]["columns"]["log.date"] == 168
     r = run(
         "columns-again",
         p,
         [
             show("restored"),
-            {"headerDrag": 142, "double": True},
+            {"headerDrag": 157, "double": True},
             show("auto"),
             act("columnSettings", panel("历史记录列宽", **{"log.author": "195", "log.id": "114"})),
             shot("manual"),
@@ -2153,7 +2153,7 @@ def resize_history_native_mouse():
         ],
         config="columns",
     )
-    assert r["restored"]["columns"]["log.graph"] == 142 and "log.graph" not in r["auto"]["columns"]
+    assert r["restored"]["columns"]["log.graph"] == 157 and "log.graph" not in r["auto"]["columns"]
     assert r["manual"]["columns"]["log.author"] == 195 and r["manual"]["columns"]["log.id"] == 114
     assert not any(k.startswith("log.") for k in r["default"]["columns"])
 
@@ -2359,7 +2359,7 @@ def wrap_wide_diff_without_changing_lines():
             shot("staged"),
         ],
     )
-    assert r["plain"]["diffView"]["height"] <= 24
+    assert r["plain"]["diffView"]["height"] <= 32
     assert r["scrolled"]["diffView"]["left"] >= 270
     assert r["wrapped"]["diffRows"] == [4]
     assert r["wrapped"]["diffView"]["height"] > 70 and r["wrapped"]["diffView"]["left"] == 0
@@ -3582,6 +3582,202 @@ def inherited_git_variables_do_not_cross_worktrees():
     assert git(p, "config", "--local", "user.name") == "Selected author"
     assert git(p, "show", "HEAD:to-commit") == "selected only"
     assert {f: f.read_bytes() for f in other.rglob("*") if f.is_file()} == before
+
+
+@test
+def liquid_glass_material_and_expand_diff():
+    p = init("glass-demo")
+    git(p, "branch", "feature/glass")
+    git(p, "branch", "docs")
+    (p / "README.md").write_text("# Gitaa\nfn main() {\n    let glass = \"macOS 27\";\n}\n")
+    commit(p, "实现 macOS 27 液态玻璃界面")
+    (p / "README.md").write_text("# Gitaa\nfn main() {\n    let glass = \"Liquid Glass\";\n}\n")
+    r = run(
+        "glass",
+        p,
+        [
+            shot("standard"),
+            "glass:clear",
+            shot("clear"),
+            "glass:solid",
+            shot("solid"),
+            "theme:dark",
+            "glass:standard",
+            shot("dark-standard"),
+            {"fields": {"navFilter": "glass"}, "cmd": "navFilter"},
+            show("filtered"),
+            "clearNav",
+            "expand",
+            shot("expanded"),
+            "expand",
+            show("restored"),
+        ],
+        config="glass",
+    )
+    assert r["standard"]["material"] == "standard"
+    assert r["clear"]["material"] == "clear"
+    assert r["solid"]["material"] == "solid"
+    assert r["dark-standard"]["material"] == "standard" and r["dark-standard"]["theme"] == "dark"
+    assert "glass" in r["filtered"]["nav"] and "docs" not in r["filtered"]["nav"]
+    assert r["expanded"]["fullDiff"] is True and "log" not in r["expanded"]["frames"]
+    assert r["restored"]["fullDiff"] is False and "log" in r["restored"]["frames"]
+    reopened = run("glass-reopen", None, [show("persisted")], config="glass")["persisted"]
+    assert reopened["material"] == "standard" and reopened["theme"] == "dark"
+
+
+@test
+def github_release_update_check_and_download():
+    import hashlib
+    import ssl
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    p = init("updater")
+    payload = b"PK\x05\x06" + b"\x00" * 18 + b"gitaa-update-payload"
+    good_sha = hashlib.sha256(payload).hexdigest()
+    state = {"tag": "v9.9.9", "digest": f"sha256:{good_sha}"}
+
+    cert_dir = root / "update-tls"
+    cert_dir.mkdir()
+    cert, key, conf = cert_dir / "cert.pem", cert_dir / "key.pem", cert_dir / "openssl.cnf"
+    conf.write_text(
+        "[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n"
+        "[dn]\nCN=127.0.0.1\n[ext]\nsubjectAltName=IP:127.0.0.1\n"
+    )
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-config",
+            conf,
+            "-keyout",
+            key,
+            "-out",
+            cert,
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    class ReleaseHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            base = f"https://127.0.0.1:{self.server.server_port}"
+            if self.path == "/repos/imal1/Gitaa/releases/latest":
+                body = json.dumps(
+                    {
+                        "tag_name": state["tag"],
+                        "name": f"Gitaa {state['tag']}",
+                        "body": "## 更新说明\n- macOS 27 液态玻璃界面\n- 支持 GitHub Release 自动检测",
+                        "html_url": f"{base}/releases/tag/{state['tag']}",
+                        "published_at": "2026-12-28T12:00:00Z",
+                        "draft": False,
+                        "assets": [
+                            {
+                                "name": "Gitaa-arm64.zip",
+                                "size": len(payload),
+                                "digest": state["digest"],
+                                "browser_download_url": f"{base}/download/Gitaa-arm64.zip",
+                            }
+                        ],
+                    }
+                ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/download/Gitaa-arm64.zip":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    dest_zip = root / "Gitaa-v9.9.9-arm64.zip"
+    bad_zip = root / "Gitaa-bad.zip"
+    with ThreadingHTTPServer(("127.0.0.1", 0), ReleaseHandler) as srv:
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+        worker = threading.Thread(target=srv.serve_forever, daemon=True)
+        worker.start()
+        try:
+            endpoint = f"https://127.0.0.1:{srv.server_port}/repos/imal1/Gitaa/releases/latest"
+            extra = {
+                "GITAA_UPDATE_URL": endpoint,
+                "CURL_CA_BUNDLE": str(cert),
+                "NO_PROXY": "127.0.0.1",
+                "no_proxy": "127.0.0.1",
+            }
+            # 1) Newer version -> download & verify SHA-256 -> ready dialog ("好" = answer 1)
+            run(
+                "update-download",
+                p,
+                [
+                    act(
+                        "checkUpdate",
+                        {"title": "发现新版本 Gitaa v9.9.9", "answer": 0},
+                        {"title": "保存更新包", "path": str(dest_zip)},
+                        {"title": "更新包已就绪", "answer": 1},
+                    ),
+                    show("done"),
+                ],
+                extra_env=extra,
+            )
+            assert dest_zip.read_bytes() == payload
+
+            # 2) Skip version persists in settings.json
+            run(
+                "update-skip",
+                p,
+                [act("checkUpdate", {"title": "发现新版本 Gitaa v9.9.9", "answer": 2})],
+                config="update-skip",
+                extra_env=extra,
+            )
+            saved = json.loads((root / "config-update-skip" / "settings.json").read_text())
+            assert saved["skipped_version"] == "9.9.9"
+
+            # 3) Tampered SHA-256 digest is rejected and does not create target file
+            state["digest"] = "sha256:" + "0" * 64
+            run(
+                "update-bad-sha",
+                p,
+                [
+                    act(
+                        "checkUpdate",
+                        {"title": "发现新版本 Gitaa v9.9.9", "answer": 0},
+                        {"title": "保存更新包", "path": str(bad_zip)},
+                        error="SHA-256",
+                    )
+                ],
+                extra_env=extra,
+            )
+            assert not bad_zip.exists()
+
+            # 4) Current version -> up-to-date dialog
+            state["tag"] = "v0.2.0"
+            state["digest"] = f"sha256:{good_sha}"
+            run(
+                "update-current",
+                p,
+                [act("checkUpdate", {"title": "已是最新版本"})],
+                extra_env=extra,
+            )
+        finally:
+            srv.shutdown()
+            worker.join(timeout=4)
 
 
 if any(r["status"] == "failed" for r in results):

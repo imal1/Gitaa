@@ -92,6 +92,41 @@ impl App {
                 self.save();
                 true
             }
+            "glass" => {
+                self.cfg.material = Material::from_str(arg).key().into();
+                self.theme();
+                self.save();
+                true
+            }
+            "appearance" => {
+                let mark = |on: bool, label: &str| {
+                    if on { format!("✓  {label}") } else { format!("　  {label}") }
+                };
+                let items = [
+                    (mark(self.cfg.theme == "system", "跟随系统"), "theme:system"),
+                    (mark(self.cfg.theme == "light", "浅色"), "theme:light"),
+                    (mark(self.cfg.theme == "dark", "深色"), "theme:dark"),
+                    ("-".into(), ""),
+                    (
+                        mark(
+                            self.cfg.material == "standard" || self.cfg.material.is_empty(),
+                            "标准玻璃",
+                        ),
+                        "glass:standard",
+                    ),
+                    (mark(self.cfg.material == "clear", "透亮玻璃"), "glass:clear"),
+                    (mark(self.cfg.material == "solid", "降低透明度"), "glass:solid"),
+                ];
+                self.popup(
+                    "appearance",
+                    &items.iter().map(|(a, b)| (a.as_str(), *b)).collect::<Vec<_>>(),
+                );
+                false
+            }
+            "expand" => {
+                self.s.full_diff = !self.s.full_diff;
+                true
+            }
             "tab" => {
                 if let Some(p) = self.cfg.open.get(index(arg)?).cloned() {
                     self.open(&p)?
@@ -193,8 +228,16 @@ impl App {
                         ("打开仓库…", "open"),
                         ("新建标签页", "home"),
                         ("关闭标签页", "closeTab"),
+                        ("-", ""),
                         ("设置…", "settings"),
+                        ("Git 全局设置…", "globalGit"),
+                        ("外部工具…", "tools"),
+                        ("网络设置…", "networkSettings"),
                         ("命令历史", "commands"),
+                        ("-", ""),
+                        ("使用帮助", "help"),
+                        ("检查更新…", "checkUpdate"),
+                        ("关于 Gitaa", "about"),
                         ("退出", "quit"),
                     ],
                 );
@@ -276,7 +319,7 @@ impl App {
                 if cmd == "columnSettings" {
                     let mut panel = super::dialog::Dialog::new(self.pal);
                     panel.note("按点输入列宽，留空使用默认值。提交说明占用其余宽度。");
-                    let names = ["图谱", "日期", "作者", "提交 ID"];
+                    let names = ["图谱", "作者", "日期", "提交 ID"];
                     for (i, key) in keys.iter().enumerate() {
                         panel.field(
                             key,
@@ -295,7 +338,7 @@ impl App {
                             continue;
                         }
                         let n = width.parse::<u16>().map_err(|_| "请输入有效的整数列宽")?;
-                        let min = [36, 64, 52, 55][i];
+                        let min = [48, 72, 76, 64][i];
                         if !(min..=3000).contains(&n) {
                             return Err(format!("{}的宽度应在 {min} 到 3000 之间。", names[i]));
                         }
@@ -446,6 +489,7 @@ impl App {
                 }
                 true
             }
+            "navFilter" => true,
             "filterNav" => {
                 if let Some(s) = one("筛选侧栏", "名称", &self.s.nav_filter, self.pal) {
                     self.s.nav_filter = s;
@@ -1071,8 +1115,19 @@ impl App {
                 open_url("https://git-scm.com/docs");
                 Ok(())
             }
+            "checkUpdate" => self.check_for_updates(true),
+            "showUpdate" => {
+                if let Some(release) = self.available_update.clone() {
+                    self.show_update_dialog(&release)
+                } else {
+                    self.check_for_updates(true)
+                }
+            }
             "about" => {
-                info("Gitaa 0.1.0", "原生 macOS 版本控制客户端\nApple Silicon · Rust + AppKit");
+                info(
+                    &format!("Gitaa {}", gitaa::update::CURRENT_VERSION),
+                    "原生 macOS 版本控制客户端\nApple Silicon · Rust + AppKit",
+                );
                 Ok(())
             }
             _ => self.operation(cmd, arg),

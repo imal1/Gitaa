@@ -745,10 +745,7 @@ impl App {
     fn flow_init(&mut self) -> Result<()> {
         let snap = &self.s.snapshot;
         use super::art::{child, line};
-        let mut p = self.pal;
-        if !p.dark {
-            p.bar = 0xf0f0f0;
-        }
+        let p = self.pal;
         let mut d = Dialog::wide(p, 379.);
         let root = d.container();
         d.compact_actions();
@@ -772,7 +769,7 @@ impl App {
             ("prefix.support", "支持分支前缀", "support/"),
             ("prefix.bugfix", "缺陷分支前缀", "bugfix/"),
         ];
-        let title = child(&root, rect(8., 8., 363., 18.), if p.dark { p.line } else { 0xd4d4d4 }, 0);
+        let title = child(&root, rect(8., 8., 363., 18.), p.soft, 0);
         let heading = text(&title, title.bounds(), "初始化仓库的 Git Flow", 11.5, p.fg, true);
         set!(heading,setAlignment:1isize);
         let group = |y: f64, h: f64, label: &str| {

@@ -1,0 +1,10 @@
+[
+  {
+    "file": "Gitaa.png",
+    "source": "dist/Gitaa.app/Contents/Resources/Gitaa.icns",
+    "author": "Gitaa 项目",
+    "license": "用户提供的项目资源，沿用原项目的使用条件",
+    "width": 128,
+    "height": 128
+  }
+]

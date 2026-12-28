@@ -37,7 +37,7 @@ impl App {
         let m = self.s.image_mode;
         let tabs = popup(
             parent,
-            rect(6., 31., 132., 25.),
+            rect(12., 46., 136., 25.),
             &["并排比较", "叠加比较", "仅显示旧版", "仅显示新版"],
             m,
             "imageMode",
@@ -48,7 +48,7 @@ impl App {
             Source::Index => ("HEAD", "暂存区"),
             Source::Revision { .. } => ("旧版", "新版"),
         };
-        let host = child(parent, rect(0., 58., parent.w(), parent.h() - 58.), p.paper, FILL);
+        let host = child(parent, rect(0., 76., parent.w(), (parent.h() - 76.).max(40.)), p.paper, FILL);
         let pane = |side: &Obj, img: Option<&(Obj, String)>, label: &str, overlay: bool| {
             if !overlay {
                 let bar = child(side, rect(0., 0., side.w(), 23.), p.bar, FLEX_W);
@@ -87,7 +87,7 @@ impl App {
                 pane(&host, after.as_ref(), right, true);
                 text(
                     parent,
-                    rect(150., 34., parent.w() - 154., 20.),
+                    rect(158., 49., parent.w() - 164., 20.),
                     "新版以 50% 不透明度叠加",
                     11.5,
                     p.muted,
@@ -105,22 +105,23 @@ impl App {
         let lines = self.s.annotations.as_ref().unwrap().clone();
         let p = self.pal;
         let fs = self.cfg.font_size;
-        let bar = child(parent, rect(0., 29., parent.w(), 27.), p.bar, FLEX_W);
+        let bar = child(parent, rect(0., 40., parent.w(), 30.), p.bar, FLEX_W);
         text(
             &bar,
-            rect(7., 3., bar.w() - 100., 21.),
+            rect(12., 5., bar.w() - 110., 20.),
             &format!("逐行追溯    ·    {} 行    ·    双击定位提交", lines.len()),
             12.,
             p.muted,
             false,
         )
         .resize(FLEX_W);
-        button(&bar, rect(bar.w() - 95., 1., 89., 24.), "返回差异", "closeBlame").resize(RIGHT);
+        button(&bar, rect(bar.w() - 96., 3., 88., 24.), "返回差异", "closeBlame").resize(RIGHT);
+        line(&bar, 0., 29., bar.w(), 1., p.line, FLEX_W);
         let table = Table::new(
             parent,
-            rect(0., 56., parent.w(), parent.h() - 56.),
+            rect(0., 70., parent.w(), (parent.h() - 70.).max(40.)),
             "annotation",
-            fs + 7.,
+            fs + 8.,
             p.paper,
             false,
             true,
