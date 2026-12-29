@@ -2,12 +2,20 @@ use super::{art::*, native::*, table::Table};
 use gitaa::config::Config;
 use std::collections::HashMap;
 
+pub struct ProgressView {
+    pub label: Obj,
+    pub bar: Obj,
+    pub state: std::rc::Rc<std::cell::Cell<(Option<u8>, f64)>>,
+    pub for_form: bool,
+}
+
 #[derive(Default)]
 pub struct Layout {
     pub rendered_diff: Option<std::rc::Rc<gitaa::vcs::patch::Patch>>,
     pub fields: HashMap<String, Obj>,
     pub tables: HashMap<String, Table>,
     pub splits: Vec<(String, Obj, bool)>,
+    pub progress_views: Vec<ProgressView>,
 }
 pub fn bounds(key: &str, total: f64) -> (f64, f64) {
     let (min, remain, cap): (f64, f64, f64) = match key {

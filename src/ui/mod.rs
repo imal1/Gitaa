@@ -1,5 +1,6 @@
 #[macro_use]
 mod native;
+mod ai;
 mod app;
 mod art;
 mod chrome;

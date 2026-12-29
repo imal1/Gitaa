@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -21,6 +21,28 @@ impl Cancel {
     }
     pub fn stopped(&self) -> bool {
         self.0.load(Ordering::Acquire)
+    }
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub text: String,
+    pub percent: Option<u8>,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct ProgressReporter(Arc<Mutex<Progress>>);
+impl ProgressReporter {
+    pub fn set(&self, progress: Progress) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = progress;
+        }
+    }
+    pub fn get(&self) -> Progress {
+        self.0.lock().map(|g| g.clone()).unwrap_or_default()
     }
 }
 
@@ -133,6 +155,89 @@ pub struct Runner {
     pub config: Arc<Config>,
     pub cancel: Cancel,
     pub explicit_bare: bool,
+    pub progress: Option<ProgressReporter>,
+}
+fn collapse_spaces(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev_space = false;
+    for ch in s.trim().chars() {
+        if ch.is_ascii_whitespace() {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    out
+}
+fn extract_percent(s: &str) -> Option<u8> {
+    let bytes = s.as_bytes();
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b != b'%' || idx == 0 {
+            continue;
+        }
+        let mut start = idx;
+        while start > 0 && bytes[start - 1].is_ascii_digit() {
+            start -= 1;
+        }
+        if start == idx {
+            continue;
+        }
+        if start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'.') {
+            continue;
+        }
+        if let Ok(v) = s[start..idx].parse::<u8>()
+            && v <= 100
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+pub fn parse_progress(line: &str) -> Option<Progress> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let clean = trimmed.strip_prefix("remote:").map(str::trim).unwrap_or(trimmed);
+    let clean = clean.strip_suffix(", done.").unwrap_or(clean).trim();
+    if clean.starts_with("Cloning into ") {
+        return Some(Progress { text: "正在初始化克隆".into(), percent: None });
+    }
+    if clean.starts_with("Submodule ") {
+        return Some(Progress { text: "处理子模块".into(), percent: None });
+    }
+    for (prefix, label) in [
+        ("Enumerating objects:", "统计对象"),
+        ("Counting objects:", "计数对象"),
+        ("Compressing objects:", "远程压缩"),
+        ("Receiving objects:", "接收对象"),
+        ("Resolving deltas:", "解析增量"),
+        ("Updating files:", "检出文件"),
+        ("Checking out files:", "检出文件"),
+        ("Filtering content:", "处理内容"),
+        ("Writing objects:", "上传对象"),
+        ("Unpacking objects:", "解包对象"),
+        ("Downloading LFS objects:", "下载 LFS"),
+        ("Uploading LFS objects:", "上传 LFS"),
+    ] {
+        if let Some(rest) = clean.strip_prefix(prefix) {
+            let detail = collapse_spaces(&redact(rest));
+            let text = if detail.is_empty() { label.into() } else { format!("{label} {detail}") };
+            return Some(Progress { percent: extract_percent(&detail), text });
+        }
+    }
+    if let Some(percent) = extract_percent(clean)
+        && !clean.starts_with("fatal:")
+        && !clean.starts_with("error:")
+        && !clean.starts_with("warning:")
+    {
+        return Some(Progress { text: collapse_spaces(&redact(clean)), percent: Some(percent) });
+    }
+    None
 }
 fn capture(mut stream: impl Read, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
     let mut buf = [0; 16384];
@@ -153,6 +258,83 @@ fn capture(mut stream: impl Read, limit: usize) -> std::io::Result<(Vec<u8>, boo
     }
     Ok((data, truncated))
 }
+fn capture_stderr(
+    mut stream: impl Read,
+    limit: usize,
+    progress: Option<ProgressReporter>,
+) -> std::io::Result<(Vec<u8>, bool)> {
+    let Some(reporter) = progress else {
+        return capture(stream, limit);
+    };
+    let mut buf = [0; 4096];
+    let mut data = Vec::new();
+    let mut line = Vec::new();
+    let mut line_start = 0usize;
+    let mut pending_cr = false;
+    let mut truncated = false;
+    let emit = |line: &mut Vec<u8>| {
+        if !line.is_empty() {
+            if let Some(p) = parse_progress(&String::from_utf8_lossy(line)) {
+                reporter.set(p);
+            }
+            line.clear();
+        }
+    };
+    loop {
+        let n = match stream.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if n == 0 {
+            break;
+        }
+        for &b in &buf[..n] {
+            match b {
+                b'\r' => {
+                    emit(&mut line);
+                    pending_cr = true;
+                }
+                b'\n' => {
+                    emit(&mut line);
+                    pending_cr = false;
+                    if data.len() < limit {
+                        data.push(b'\n');
+                    } else {
+                        truncated = true;
+                    }
+                    line_start = data.len();
+                }
+                _ => {
+                    if pending_cr {
+                        data.truncate(line_start);
+                        pending_cr = false;
+                    }
+                    if line.len() < 4096 {
+                        line.push(b);
+                    }
+                    if data.len() < limit {
+                        data.push(b);
+                    } else {
+                        truncated = true;
+                    }
+                }
+            }
+        }
+    }
+    emit(&mut line);
+    Ok((data, truncated))
+}
+fn credential_scope(server: &str) -> Option<(String, bool)> {
+    let service = url::Url::parse(server).ok()?;
+    if service.scheme() != "https" || service.host_str().is_none() {
+        return None;
+    }
+    let path = service.path().trim_end_matches('/');
+    let scope = format!("{}{}", service.origin().ascii_serialization(), path);
+    (!scope.contains(['\r', '\n', '\0'])).then_some((scope, !path.is_empty()))
+}
+
 pub fn search_path(c: &Config) -> OsString {
     let mut dirs = vec![];
     for val in c.paths.values() {
@@ -185,7 +367,12 @@ impl Runner {
             config: Arc::new(config),
             cancel: Cancel::default(),
             explicit_bare: false,
+            progress: None,
         }
+    }
+    pub fn with_progress(mut self, progress: ProgressReporter) -> Self {
+        self.progress = Some(progress);
+        self
     }
     pub fn execute(&self, job: Job) -> Result<Output> {
         self.run(job, None)
@@ -305,22 +492,52 @@ impl Runner {
             if self.explicit_bare {
                 cmd.env("GIT_DIR", &self.dir);
             }
-            let mut cfg = vec![];
+            let mut cfg: Vec<(String, String)> = vec![];
             if let Some(proxy) = proxy {
-                cfg.push(("http.proxy", proxy));
+                cfg.push(("http.proxy".into(), proxy.into()));
             }
             if let Some(gpg) = self.config.paths.get("gpg") {
-                cfg.push(("gpg.program", gpg.as_str()));
+                cfg.push(("gpg.program".into(), gpg.clone()));
             }
             if !self.config.accounts.is_empty() {
-                cfg.push(("credential.useHttpPath", "true"));
-                if self.config.bookmarks.iter().any(|b| b.root == self.dir && !b.account.is_empty())
-                    || job.env.iter().any(|(k, v)| k == "GITAA_SELECTED_ACCOUNT" && !v.is_empty())
-                {
-                    cfg.push(("credential.helper", ""));
+                let mut seen_path = std::collections::BTreeSet::new();
+                for account in &self.config.accounts {
+                    if let Some((scope, true)) = credential_scope(&account.server)
+                        && seen_path.insert(scope.clone())
+                    {
+                        cfg.push((format!("credential.{scope}.useHttpPath"), "true".into()));
+                    }
                 }
-                if self.config.accounts.iter().any(|a| !a.oauth_client.is_empty()) {
-                    cfg.push(("credential.helper", "!\"$GITAA_HELPER\" --credential"));
+                let selected = job
+                    .env
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == "GITAA_SELECTED_ACCOUNT")
+                    .and_then(|(_, v)| v.to_str())
+                    .or_else(|| {
+                        self.config
+                            .bookmarks
+                            .iter()
+                            .find(|b| b.root == self.dir)
+                            .map(|b| b.account.as_str())
+                    })
+                    .filter(|s| !s.is_empty());
+                if let Some(id) = selected
+                    && let Some(account) = self.config.accounts.iter().find(|a| a.id() == id)
+                    && let Some((scope, _)) = credential_scope(&account.server)
+                {
+                    cfg.push((format!("credential.{scope}.helper"), String::new()));
+                }
+                let mut seen_oauth = std::collections::BTreeSet::new();
+                for account in self.config.accounts.iter().filter(|a| !a.oauth_client.is_empty()) {
+                    if let Some((scope, _)) = credential_scope(&account.server)
+                        && seen_oauth.insert(scope.clone())
+                    {
+                        cfg.push((
+                            format!("credential.{scope}.helper"),
+                            "!\"$GITAA_HELPER\" --credential".into(),
+                        ));
+                    }
                 }
             }
             if !cfg.is_empty() {
@@ -360,7 +577,8 @@ impl Runner {
         let stdout = child.stdout.take();
         let stderr = child.stderr.take().unwrap();
         let out = stdout.map(|stream| thread::spawn(move || capture(stream, job.limit)));
-        let err = thread::spawn(move || capture(stderr, 2 * 1024 * 1024));
+        let progress = self.progress.clone();
+        let err = thread::spawn(move || capture_stderr(stderr, 2 * 1024 * 1024, progress));
         let mut cancelled = 0;
         let mut status = None;
         let status = loop {

@@ -436,15 +436,23 @@ impl App {
             let kinds = if self.git() { &buttons[..] } else { &buttons[..3] };
             let which = popup(&bar, rect(12., cy, 130., 24.), kinds, query.field, "searchType");
             self.layout.keep("searchType", which);
+            let field_width = (right - 228.).clamp(90., 445.);
             let field = input(
                 &bar,
-                rect(150., cy, (right - 158.).clamp(90., 445.), 24.),
+                rect(150., cy, field_width, 24.),
                 &query.search,
                 "搜索提交",
                 "findQuery",
                 true,
             );
             self.layout.keep("findQuery", field);
+            let cancel = cancel_button(
+                &bar,
+                rect(156. + field_width, cy, 64., 24.),
+                "cancelSearch",
+                "退出搜索并返回（Esc）",
+            );
+            self.layout.keep("cancelSearch", cancel);
         } else {
             let mut names = vec!["所有分支", "当前分支"];
             let mut counts = HashMap::new();

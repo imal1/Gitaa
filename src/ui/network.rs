@@ -481,7 +481,7 @@ impl App {
             } else {
                 format!("{spec}:{spec}")
             };
-            vec![Job::git(["push", "--porcelain", "--", &dest, &refspec])]
+            vec![Job::git(["push", "--porcelain", "--progress", "--", &dest, &refspec])]
         } else {
             let b = PushBranch { from: name.into(), to: d.required("branch")?, track: d.on("track") };
             commands::push(&dest, &[b], false, Force::Off)?

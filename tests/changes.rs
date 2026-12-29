@@ -872,3 +872,258 @@ fn sourcetree_rejects_cyclic_or_invalid_references() {
         assert!(sourcetree::read(&file, &[], &Default::default()).is_err());
     }
 }
+
+#[test]
+fn account_credential_config_is_scoped_and_preserves_host_helpers() {
+    use gitaa::config::{Account, Bookmark};
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let helper = f.0.join("host-helper.sh");
+    let log = f.0.join("helper.log");
+    fs::write(
+        &helper,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$1\" = get ] || exit 0\n\
+             proto=\"\"; host=\"\"; path=\"\"\n\
+             while IFS='=' read -r k v; do\n\
+               [ -z \"$k\" ] && break\n\
+               case \"$k\" in\n\
+                 protocol) proto=\"$v\" ;;\n\
+                 host) host=\"$v\" ;;\n\
+                 path) path=\"$v\" ;;\n\
+               esac\n\
+             done\n\
+             printf '%s|%s|%s\\n' \"$proto\" \"$host\" \"$path\" >> \"{}\"\n\
+             if [ \"$proto\" = http ] && [ \"$host\" = 10.1.32.120 ] && [ -z \"$path\" ]; then\n\
+               printf 'username=tester\\npassword=host-secret\\n'\n\
+             elif [ \"$proto\" = https ] && [ \"$host\" = git.example.invalid ]; then\n\
+               printf 'username=sub\\npassword=sub-secret\\n'\n\
+             elif [ \"$proto\" = https ] && [ \"$host\" = github.com ]; then\n\
+               printf 'username=other\\npassword=other-secret\\n'\n\
+             fi\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let global_cfg = f.0.join("gitconfig");
+    fs::write(&global_cfg, format!("[credential]\n\thelper = {}\n", helper.display())).unwrap();
+
+    let github = Account {
+        provider: "GitHub".into(),
+        server: "https://github.com".into(),
+        user: "octo".into(),
+        ..Default::default()
+    };
+    let subpath = Account {
+        provider: "GitLab".into(),
+        server: "https://git.example.invalid/git".into(),
+        user: "dev".into(),
+        ..Default::default()
+    };
+    let mut cfg = Config::default();
+    cfg.accounts = vec![github.clone(), subpath];
+
+    let fill = |runner: &Runner, url: &str| {
+        runner.execute(
+            Job::git(["credential", "fill"])
+                .input(format!("url={url}\n\n").into_bytes())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", &global_cfg)
+                .env("GIT_ASKPASS", "/usr/bin/false"),
+        )
+    };
+
+    // Unassigned repo with host-only keychain/helper entry must NOT get useHttpPath=true.
+    let runner = Runner::new(&f.0, cfg.clone());
+    let out = fill(&runner, "http://10.1.32.120/bpic/zat-bpic-frame-web.git").unwrap().text();
+    assert!(out.contains("username=tester") && out.contains("password=host-secret"), "{out}");
+
+    // Subpath account server gets useHttpPath=true only under its prefix, not sibling paths.
+    fill(&runner, "https://git.example.invalid/git/team/app.git").unwrap();
+    fill(&runner, "https://git.example.invalid/git2/app.git").unwrap();
+    let entries = fs::read_to_string(&log).unwrap();
+    let lines: Vec<&str> = entries.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "http|10.1.32.120|",
+            "https|git.example.invalid|git/team/app.git",
+            "https|git.example.invalid|",
+        ]
+    );
+
+    // Selecting a bookmark account clears credential.helper only for that account's server,
+    // leaving other remotes in the same repository free to use the system helper.
+    cfg.bookmarks.push(Bookmark { root: f.0.clone(), account: github.id(), ..Default::default() });
+    let selected_runner = Runner::new(&f.0, cfg);
+    let out = fill(&selected_runner, "http://10.1.32.120/bpic/zat-bpic-frame-web.git").unwrap().text();
+    assert!(out.contains("username=tester") && out.contains("password=host-secret"), "{out}");
+    assert!(fill(&selected_runner, "https://github.com/octo/repo.git").is_err());
+}
+
+#[test]
+fn parse_progress_handles_git_stages_and_redacts_urls() {
+    use gitaa::runner::{Progress, parse_progress};
+
+    assert_eq!(
+        parse_progress("Cloning into '/Volumes/Extra/Projects/demo'..."),
+        Some(Progress { text: "正在初始化克隆".into(), percent: None })
+    );
+    assert_eq!(
+        parse_progress("remote: Enumerating objects: 1234, done."),
+        Some(Progress { text: "统计对象 1234".into(), percent: None })
+    );
+    assert_eq!(
+        parse_progress("remote: Counting objects:  45% (555/1234)"),
+        Some(Progress { text: "计数对象 45% (555/1234)".into(), percent: Some(45) })
+    );
+    assert_eq!(
+        parse_progress("Receiving objects:  62% (1234/1990), 53.10 MiB | 190.00 KiB/s"),
+        Some(Progress {
+            text: "接收对象 62% (1234/1990), 53.10 MiB | 190.00 KiB/s".into(),
+            percent: Some(62),
+        })
+    );
+    assert_eq!(
+        parse_progress("Resolving deltas: 100% (850/850), done."),
+        Some(Progress { text: "解析增量 100% (850/850)".into(), percent: Some(100) })
+    );
+    assert_eq!(
+        parse_progress("Updating files:  30% (150/500)"),
+        Some(Progress { text: "检出文件 30% (150/500)".into(), percent: Some(30) })
+    );
+    assert_eq!(
+        parse_progress("Writing objects:  60% (30/50), 1.50 MiB | 500.00 KiB/s"),
+        Some(Progress {
+            text: "上传对象 60% (30/50), 1.50 MiB | 500.00 KiB/s".into(),
+            percent: Some(60),
+        })
+    );
+    let sub =
+        parse_progress("Submodule 'a' (https://u:secret@example.invalid/a.git) registered").unwrap();
+    assert_eq!(sub.text, "处理子模块");
+    assert!(!sub.text.contains("secret"));
+    assert_eq!(parse_progress("fatal: 50% failed"), None);
+    assert_eq!(parse_progress("error: 10% bad"), None);
+}
+
+#[test]
+fn runner_streams_live_stderr_progress_and_collapses_cr_frames() {
+    use gitaa::runner::{Progress, ProgressReporter};
+    use std::time::{Duration, Instant};
+
+    let f = Fixture::new();
+    let gate = f.0.join("release");
+    let reporter = ProgressReporter::default();
+    let runner = f.runner().with_progress(reporter.clone());
+    let gate_clone = gate.clone();
+    let handle = std::thread::spawn(move || {
+        runner.execute(Job::new(
+            "/bin/sh",
+            [
+                "-c",
+                &format!(
+                    "printf 'Cloning into demo...\\n' >&2; \
+                     printf 'Receiving objects:  20%% (2/10)\\r' >&2; \
+                     printf 'Receiving objects:  50%% (5/10), 10.00 MiB | 200.00 KiB/s\\r' >&2; \
+                     while [ ! -f '{}' ]; do sleep 0.02; done; \
+                     printf 'Receiving objects: 100%% (10/10), 20.00 MiB | 250.00 KiB/s, done.\\n' >&2",
+                    gate_clone.display()
+                ),
+            ],
+        ))
+    });
+
+    let start = Instant::now();
+    loop {
+        let current = reporter.get();
+        if current.percent == Some(50) {
+            assert!(current.text.contains("接收对象 50%"), "{current:?}");
+            assert!(current.text.contains("200.00 KiB/s"), "{current:?}");
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "timed out waiting for live progress: {current:?}"
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    fs::write(&gate, b"go").unwrap();
+    let output = handle.join().unwrap().unwrap();
+    assert_eq!(
+        reporter.get(),
+        Progress {
+            text: "接收对象 100% (10/10), 20.00 MiB | 250.00 KiB/s".into(), percent: Some(100)
+        }
+    );
+    assert!(output.stderr.contains("Cloning into demo..."), "{}", output.stderr);
+    assert!(output.stderr.contains("100%"), "{}", output.stderr);
+    assert!(!output.stderr.contains("20%"), "transient CR frame should collapse: {}", output.stderr);
+    assert!(!output.stderr.contains("50%"), "transient CR frame should collapse: {}", output.stderr);
+
+    // Real git clone --progress populates ProgressReporter end-to-end.
+    fs::write(f.0.join("hello.txt"), "hello world\n").unwrap();
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "init"]);
+    let clone_dest = f.0.join("cloned");
+    let clone_reporter = ProgressReporter::default();
+    let clone_runner = f.runner().with_progress(clone_reporter.clone());
+    clone_runner
+        .execute(Job::git([
+            "clone",
+            "--progress",
+            "--no-local",
+            "--",
+            f.0.to_str().unwrap(),
+            clone_dest.to_str().unwrap(),
+        ]))
+        .unwrap();
+    let final_progress = clone_reporter.get();
+    assert!(!final_progress.text.is_empty(), "expected real git clone --progress output");
+    assert_eq!(final_progress.percent, Some(100), "{final_progress:?}");
+}
+
+#[test]
+fn ai_staged_initial_partial_and_binary() {
+    use gitaa::ai::Staged;
+    let f = Fixture::new();
+    assert!(Staged::read(&f.runner()).is_err());
+    fs::write(f.0.join("icon [a]*.bin"), b"bin\0ary").unwrap();
+    f.git(&["add", "."]);
+    assert!(matches!(Staged::read(&f.runner()), Err(e) if e.contains("只有二进制")));
+    fs::write(f.0.join("icon abc.bin"), "staged only\n").unwrap();
+    f.git(&["add", "."]);
+    fs::write(f.0.join("icon abc.bin"), "unstaged secret\n").unwrap();
+    fs::write(f.0.join("private.txt"), "untracked secret").unwrap();
+    let staged = Staged::read(&f.runner()).unwrap();
+    assert_eq!(staged.files, ["icon abc.bin"]);
+    assert_eq!(staged.skipped, ["icon [a]*.bin"]);
+    assert!(staged.patch.contains("staged only"));
+    assert!(!staged.patch.contains("[a]*") && !staged.patch.contains("secret"));
+    assert_eq!(f.git(&["show", ":icon abc.bin"]), "staged only");
+}
+
+#[test]
+fn ai_staged_renames_and_large_text_are_complete() {
+    use gitaa::ai::{LARGE_DIFF, Staged};
+    let f = Fixture::new();
+    fs::write(f.0.join("old"), "content\n").unwrap();
+    fs::write(f.0.join("old.bin"), b"\0binary").unwrap();
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "init"]);
+    f.git(&["mv", "old", "新\t名字"]);
+    f.git(&["mv", "old.bin", "skip.bin"]);
+    let content = format!("{}\nend-marker\n", "0123456789\n".repeat(8000));
+    fs::write(f.0.join("large.txt"), content).unwrap();
+    f.git(&["add", "."]);
+    let staged = Staged::read(&f.runner()).unwrap();
+    assert_eq!(staged.skipped, ["old.bin → skip.bin"]);
+    assert!(staged.files.iter().any(|name| name == "old → 新\\t名字"));
+    assert!(staged.patch.contains("rename from old"));
+    assert!(staged.patch.len() > LARGE_DIFF && staged.patch.contains("+end-marker"));
+    assert!(!staged.patch.contains(".bin"));
+}

@@ -4,6 +4,7 @@ use super::{
     menu,
     native::*,
     table::{RowStyle, Table, Tree},
+    tasks::Slot,
 };
 use gitaa::vcs::{
     patch::LineKind,
@@ -11,6 +12,22 @@ use gitaa::vcs::{
 };
 use objc2::{class, msg_send, runtime::AnyObject};
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
+
+fn toolbar_symbol(parent: &Obj, frame: Rect, icon: &str, title: &str, cmd: &str) -> Obj {
+    let b = button(parent, frame, title, cmd);
+    let image: Option<Obj> = unsafe {
+        msg_send![class!(NSImage),imageWithSystemSymbolName:&*ns(icon),accessibilityDescription:Option::<&NSString>::None]
+    };
+    if let Some(image) = image {
+        let config: Obj = unsafe {
+            msg_send![class!(NSImageSymbolConfiguration),configurationWithPointSize:16.0f64,weight:0.0f64]
+        };
+        set!(b,setImage:&*image);
+        set!(b,setSymbolConfiguration:&*config);
+        set!(b,setImagePosition:if title.is_empty() { 1usize } else { 2usize });
+    }
+    b
+}
 
 // A wrapped source line remains a single NSTableView row. Partial patches
 // always refer to the unmodified bytes, even for tabs and composed characters.
@@ -604,7 +621,12 @@ impl App {
         if !email_clean.is_empty() {
             text(
                 &host,
-                rect(46. + name_w, 10., (w - 260. - name_w).max(60.), 20.),
+                rect(
+                    46. + name_w,
+                    10.,
+                    (w - if self.git() { 306. } else { 260. } - name_w).max(0.),
+                    20.,
+                ),
                 email_clean,
                 12.,
                 p.muted,
@@ -614,7 +636,34 @@ impl App {
         }
         overlay(&host, rect(12., 7., (w - 280.).max(150.), 26.), "本次提交作者", "author")
             .resize(FLEX_W);
-        let messages = button(&host, rect(w - 178., 7., 34., 24.), "◷", "messages");
+        if self.git() {
+            let running = self.tasks.has(Slot::Ai, &self.root());
+            let staged = self.s.snapshot.count(true) > 0;
+            let ai = button(
+                &host,
+                rect(w - 250., 7., 68., 24.),
+                if running {
+                    "取消生成"
+                } else if is_chinese() {
+                    "AI生成"
+                } else {
+                    "AI Gen"
+                },
+                "aiGen",
+            );
+            ai.resize(RIGHT);
+            ai.enable(running || staged && !self.tasks.busy(&self.root()));
+            ai.tip(if running {
+                "取消 AI 生成"
+            } else if staged {
+                "AI 生成提交说明"
+            } else {
+                "请先暂存更改"
+            });
+            set!(ai,setAccessibilityLabel:&*ns(if running { "取消 AI 生成" } else { "AI 生成提交说明" }));
+            self.layout.keep("aiGen", ai);
+        }
+        let messages = toolbar_symbol(&host, rect(w - 178., 7., 34., 24.), "clock", "", "messages");
         messages.resize(RIGHT);
         self.layout.keep("messages", messages);
         let opt_btn = button(
@@ -675,9 +724,11 @@ impl App {
             snap.hg_path(true).to_string()
         };
         let can_push = !snap.remotes.is_empty() && snap.branch != "(detached)";
+        let btn_w = 96.;
+        let cancel_x = w - 14. - btn_w - 8. - 88.;
         let push = check(
             &host,
-            rect(14., h - 32., (w - 220.).max(160.), 24.),
+            rect(14., h - 32., (cancel_x - 22.).max(0.), 24.),
             &format!("提交后立即推送到 {branch}"),
             can_push && self.s.push,
             "commitPush",
@@ -693,8 +744,17 @@ impl App {
         } else {
             "提交".to_owned()
         };
-        let enabled = !self.tasks.busy(&self.root()) && !snap.files.iter().any(|f| f.conflict);
-        let btn_w = 96.;
+        let busy = self.tasks.busy(&self.root());
+        let cancel = cancel_button(
+            &host,
+            rect(cancel_x, h - 34., 88., 28.),
+            "cancelCommit",
+            "退出提交，保留提交说明、暂存和工作区改动（Esc）",
+        );
+        cancel.enable(!busy);
+        cancel.resize(RIGHT);
+        self.layout.keep("cancelCommit", cancel);
+        let enabled = !busy && !snap.files.iter().any(|f| f.conflict);
         let commit_title = commit_label.clone();
         let pill = canvas(
             rect(w - btn_w - 14., h - 34., btn_w, 28.),
@@ -1053,7 +1113,8 @@ impl App {
         }
         line(&bar, bar.w() - controls_w, (bar_h - 18.) / 2., 1., 18., p.line, RIGHT);
         let cy = ((bar_h - 24.) / 2.).round();
-        let gear = button(&bar, rect(bar.w() - 128., cy, 42., 24.), "⚙ ▾", "diffOptions");
+        let gear =
+            toolbar_symbol(&bar, rect(bar.w() - 128., cy, 42., 24.), "gearshape", "▾", "diffOptions");
         gear.resize(RIGHT);
         self.layout.keep("diffOptions", gear);
         let more = button(&bar, rect(bar.w() - 82., cy, 40., 24.), "•••", "fileMenu");

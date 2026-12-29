@@ -38,6 +38,15 @@ impl Dialog {
     pub fn container(&self) -> Obj {
         self.root.clone()
     }
+    pub fn pane(&mut self, parent: Obj, y: f64, build: impl FnOnce(&mut Self)) -> f64 {
+        let prev_root = std::mem::replace(&mut self.root, parent);
+        let prev_y = std::mem::replace(&mut self.y, y);
+        build(self);
+        let end = self.y;
+        self.root = prev_root;
+        self.y = prev_y;
+        end
+    }
     pub fn compact_actions(&mut self) {
         self.compact_actions = true;
     }
@@ -135,6 +144,9 @@ impl Dialog {
     }
     pub fn at(&mut self, key: String, v: Obj) {
         self.fields.insert(key, v);
+    }
+    pub fn control(&self, key: &str) -> Obj {
+        self.fields[key].clone()
     }
     pub fn val(&self, key: &str) -> String {
         self.fields.get(key).map(|v| v.value().trim().to_owned()).unwrap_or_default()

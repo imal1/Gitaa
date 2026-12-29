@@ -240,6 +240,13 @@ pub fn alert(title: &str, buttons: &[&str], custom: Option<&Obj>) -> Option<usiz
                 fail(&format!("report {title} missing {part} in {content}"))
             }
         }
+        if let Some(excluded) = response["reportExcludes"].as_array() {
+            for part in excluded {
+                if content.contains(part.as_str().unwrap()) {
+                    fail(&format!("report {title} unexpectedly contains {part}"))
+                }
+            }
+        }
     }
     if let Some(values) = response["values"].as_array() {
         let parent = custom.unwrap_or_else(|| fail("missing alert accessory"));
@@ -387,7 +394,16 @@ pub fn drive(app: &mut App) -> bool {
     if !enabled() {
         return false;
     }
-    if !app.tasks.is_idle() || app.ticks < 3 {
+    if app.ticks < 3 {
+        return true;
+    }
+    let during = DRIVER.with_borrow(|d| {
+        d.queue.front().is_some_and(|s| {
+            s["press"] == "cancelFormJob"
+                || app.tasks.active().is_some_and(|t| s["duringTask"] == t.title)
+        })
+    });
+    if !app.tasks.is_idle() && !during {
         return true;
     }
     app.ticks = 0;
@@ -399,6 +415,9 @@ pub fn drive(app: &mut App) -> bool {
         app.quit();
         return true;
     };
+    if step["duringTask"].is_string() && !during {
+        fail("expected the background task to still be running")
+    }
     DRIVER.with_borrow_mut(|d| {
         d.responses = step["dialogs"].as_array().cloned().unwrap_or_default().into();
         d.expected = step["error"].as_str().unwrap_or("").to_string();
@@ -658,6 +677,23 @@ pub fn drive(app: &mut App) -> bool {
         }
         set!(button,performClick:Option::<&AnyObject>::None);
     }
+    if let Some(key) = step["popup"].as_str() {
+        let popup = app.layout.get(key).unwrap_or_else(|| fail(&format!("popup {key} missing")));
+        let menu: Obj = send!(popup, menu);
+        set!(menu, update);
+        let title = step["choose"].as_str().unwrap();
+        let idx: isize = send!(popup,indexOfItemWithTitle:&*ns(title));
+        if idx < 0 {
+            fail(&format!("{key} has no option {title}"))
+        }
+        let item: Obj = send!(menu,itemAtIndex:idx);
+        let enabled: bool = send!(popup, isEnabled);
+        let selectable: bool = send!(item, isEnabled);
+        if !enabled || !selectable {
+            fail(&format!("{key} option {title} disabled"))
+        }
+        set!(menu,performActionForItemAtIndex:idx);
+    }
     if let Some(x) = step["headerDrag"].as_f64() {
         let header = app.layout.get("historyHeaders").unwrap();
         let pos: NSPoint = send!(header,convertPoint:pt(x,10.),toView:Option::<&AnyObject>::None);
@@ -805,14 +841,25 @@ pub fn validate_menu() {
             "o" => 31,
             "l" => 37,
             "c" => 8,
+            "escape" => 53,
             _ => fail("unknown test shortcut"),
         };
-        let flags =
-            (1usize << 20) | if key.as_bytes()[0].is_ascii_uppercase() { 1usize << 17 } else { 0 };
+        let (key, flags) = if code == 53 {
+            ("\u{1b}", 0usize)
+        } else {
+            (
+                key,
+                (1usize << 20) | if key.as_bytes()[0].is_ascii_uppercase() { 1usize << 17 } else { 0 },
+            )
+        };
         let event: Obj = unsafe {
             msg_send![class!(NSEvent),keyEventWithType:10usize,location:pt(0.,0.),modifierFlags:flags,timestamp:0.0f64,windowNumber:number,context:Option::<&AnyObject>::None,characters:&*ns(key),charactersIgnoringModifiers:&*ns(key),isARepeat:false,keyCode:code]
         };
-        let accepted: bool = send!(main,performKeyEquivalent:&*event);
+        let accepted: bool = if code == 53 {
+            super::APP.with_borrow(|a| send!(a.as_ref().unwrap().window,performKeyEquivalent:&*event))
+        } else {
+            send!(main,performKeyEquivalent:&*event)
+        };
         if !accepted {
             fail(&format!("shortcut {key} disabled"))
         }

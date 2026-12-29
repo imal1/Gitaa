@@ -643,6 +643,7 @@ impl App {
         create.add(&other);
         d.at("other".into(), other.clone());
         let choose = new_view!(NSPopUpButton, rect(370., 66., 47., 23.));
+        set!(choose,setAutoenablesItems:false);
         set!(choose,addItemWithTitle:&*ns("…"));
         let mut commits = vec![];
         for row in self.s.rows.iter() {

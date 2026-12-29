@@ -47,6 +47,7 @@ impl Page {
 }
 #[derive(Clone, Default)]
 pub struct Form {
+    pub pending: Option<gitaa::runner::Cancel>,
     pub url: String,
     pub dir: String,
     pub name: String,
@@ -71,9 +72,18 @@ pub struct LogRow {
     pub commit: Commit,
     pub graph: GraphRow,
 }
+pub struct SearchOrigin {
+    pub page: Page,
+    pub query: Query,
+    pub log_start: usize,
+    pub revision: Vec<String>,
+    pub work_row: bool,
+}
 #[derive(Default)]
 pub struct Session {
     pub page: Page,
+    pub before_commit: Option<(Page, bool)>,
+    pub before_search: Option<SearchOrigin>,
     pub snapshot: Rc<Snapshot>,
     // The table still owns the preceding page when appending. Share old rows
     // without copying their commit messages, references and graph edges.
@@ -153,6 +163,9 @@ impl Session {
             s.work_row = v.work;
             s.query.branch = v.branch.clone();
             s.query.search = v.search.clone();
+            if s.page == Page::Status && !s.query.search.is_empty() {
+                s.before_commit = Some((Page::Search, false));
+            }
             s.query.field = v.field.min(3);
             s.query.path = v.file_history.clone();
             s.selected_paths = v.paths.clone();
@@ -227,6 +240,7 @@ pub struct App {
     pub sessions: HashMap<PathBuf, Session>,
     pub page: Page,
     pub form: Form,
+    pub before_form: (Page, Option<PathBuf>, String),
     pub search: String,
     pub group: String,
     pub bookmark_ids: Vec<usize>,
@@ -240,6 +254,7 @@ pub struct App {
     pub last_table: String,
     pub notice: String,
     pub notice_at: Instant,
+    pub ready_repo: Option<PathBuf>,
     pub needs_redraw: bool,
     pub reset_scroll: bool,
     pub last_refresh: Instant,
@@ -247,7 +262,7 @@ pub struct App {
     pub config_valid: bool,
     pub screen: Option<String>,
     pub test_seq: Vec<String>,
-    pub progress_visible: bool,
+    pub progress_visible: Option<(u64, usize)>,
     pub ticks: u32,
     pub tab_offset: usize,
     pub new_tab: bool,
@@ -279,6 +294,7 @@ impl App {
             sessions: HashMap::new(),
             page: Page::Local,
             form: Form { open: true, recursive: true, ..Default::default() },
+            before_form: Default::default(),
             browsing: HashMap::new(),
             selected_bookmark: None,
             search: String::new(),
@@ -292,13 +308,14 @@ impl App {
             last_table: String::new(),
             notice: String::new(),
             notice_at: now,
+            ready_repo: None,
             needs_redraw: false,
             reset_scroll: true,
             last_refresh: now,
             next_fetch: now,
             screen: std::env::var("GITAA_CAPTURE").ok(),
             test_seq: vec![],
-            progress_visible: false,
+            progress_visible: None,
             ticks: 0,
             tab_offset: 0,
             new_tab: true,
@@ -447,6 +464,7 @@ impl App {
     pub fn notify(&mut self, s: impl Into<String>) {
         self.notice = s.into();
         self.notice_at = Instant::now();
+        self.ready_repo = None;
         self.needs_redraw = true
     }
     pub fn remember(&mut self) {
@@ -463,8 +481,15 @@ impl App {
         self.reset_scroll = true;
         self.last_table.clear();
         self.notice.clear();
+        self.ready_repo = None;
     }
     pub fn home(&mut self, route: Page) {
+        if matches!(route, Page::Clone | Page::Create | Page::Add)
+            && !matches!(self.page, Page::Clone | Page::Create | Page::Add)
+        {
+            self.before_form =
+                (self.page, self.repo.as_ref().map(|r| r.root.clone()), self.group.clone());
+        }
         if self.repo.is_some() {
             self.remember()
         }
@@ -750,6 +775,10 @@ impl App {
             return Ok(());
         }
         self.needs_redraw = true;
+        let form_matched = self.form.pending.as_ref().is_some_and(|c| t.matches_cancel(c));
+        if form_matched {
+            self.form.pending = None;
+        }
         let payload = match result {
             Ok(value) => value,
             Err(e) => {
@@ -757,7 +786,11 @@ impl App {
                     self.refresh()?;
                 }
                 if e == "已取消" {
-                    self.notify(e);
+                    if form_matched || t.title.starts_with("克隆") || t.title.starts_with("创建") {
+                        self.notify(format!("{}已取消，可能留下部分文件", t.title));
+                    } else {
+                        self.notify(e);
+                    }
                     return Ok(());
                 }
                 if matches!(t.slot, Slot::Status | Slot::Diff | Slot::Log | Slot::Inspect | Slot::Stats)
@@ -1053,11 +1086,13 @@ impl App {
                 }
                 b.group = group;
                 b.account = account;
+                let title = b.label.clone();
                 self.save();
-                if matches!(self.page, Page::Clone | Page::Create) {
+                if form_matched && matches!(self.page, Page::Clone | Page::Create) {
                     if open { self.open(&root)? } else { self.home(Page::Local) }
                 } else {
-                    self.notify(format!("仓库已就绪 · {}", root.display()))
+                    self.notify(format!("仓库已就绪 · {title}  ·  点击打开"));
+                    self.ready_repo = Some(root);
                 }
             }
             Payload::Text(s) => self.display(&t.title, if s.is_empty() { "没有输出" } else { &s }),
@@ -1122,6 +1157,8 @@ impl App {
                     self.inspect()?
                 }
             }
+            Payload::AiPrepared(request, staged) => self.confirm_ai(request, staged)?,
+            Payload::AiGenerated(request, message) => self.apply_ai(request, message)?,
             Payload::Amend(msg) => {
                 if self.s.amend
                     && (self.s.draft.is_empty()
@@ -1176,8 +1213,8 @@ impl App {
                 self.error(&e)
             }
         }
-        if self.repo.is_some()
-            && self.tasks.is_idle()
+        if let Some(repo) = &self.repo
+            && self.tasks.is_idle_for(&repo.root)
             && self.last_refresh.elapsed() >= Duration::from_millis(650)
             && self.watch.as_ref().map_or_else(
                 || self.last_refresh.elapsed() > Duration::from_secs(15),
@@ -1189,6 +1226,7 @@ impl App {
         }
         if expired && self.notice_at.elapsed() > Duration::from_secs(8) {
             self.notice.clear();
+            self.ready_repo = None;
             self.needs_redraw = true;
         }
         if self.repo.is_some()
@@ -1198,7 +1236,7 @@ impl App {
         {
             self.next_fetch = Instant::now();
             let j = if self.git() {
-                let cmd = Job::git(["fetch", "--all"]);
+                let cmd = Job::git(["fetch", "--all", "--progress"]);
                 // Never overwrite local tags on an unattended background refresh.
                 if self.cfg.fetch_tags { cmd.arg("--tags") } else { cmd }
             } else {
@@ -1208,10 +1246,7 @@ impl App {
                 self.notify(e)
             }
         }
-        let busy = self
-            .tasks
-            .active()
-            .is_some_and(|t| t.slot == Slot::Write || t.since.elapsed().as_millis() > 350);
+        let busy = self.tasks.visible_signature();
         if busy != self.progress_visible {
             self.progress_visible = busy;
             self.needs_redraw = true
@@ -1221,6 +1256,8 @@ impl App {
         self.needs_redraw |= std::mem::take(&mut self.selection_dirty);
         if self.needs_redraw {
             self.rebuild()
+        } else {
+            self.refresh_progress_views();
         }
         #[cfg(test)]
         if super::testing::drive(self) {
@@ -1264,16 +1301,76 @@ impl App {
         if let Err(e) = self.route(key) {
             self.error(&e)
         }
-        let busy = self
-            .tasks
-            .active()
-            .is_some_and(|t| t.slot == Slot::Write || t.since.elapsed().as_millis() > 350);
+        let busy = self.tasks.visible_signature();
         if busy != self.progress_visible {
             self.progress_visible = busy;
             self.needs_redraw = true
         }
         if self.needs_redraw {
             self.rebuild()
+        }
+    }
+    pub fn task_progress_summary(
+        &self,
+        task: &tasks::Task,
+        include_count: bool,
+    ) -> (String, Option<u8>) {
+        let p = task.progress();
+        let elapsed = task.elapsed_text();
+        let detail = if !p.text.is_empty() {
+            p.text
+        } else if task.since.elapsed().as_secs() >= 2 {
+            "处理中…".into()
+        } else {
+            String::new()
+        };
+        let mut parts = vec![task.title.clone()];
+        if !detail.is_empty() {
+            parts.push(detail);
+        }
+        if !elapsed.is_empty() {
+            parts.push(elapsed);
+        }
+        let mut line = parts.join(" · ");
+        if include_count {
+            let writes = self.tasks.background_writes().len();
+            if writes > 1 {
+                line.push_str(&format!(" (+{} 项后台)", writes - 1));
+            }
+        }
+        (line, p.percent)
+    }
+    pub fn form_progress_summary(&self) -> (String, Option<u8>) {
+        let Some(task) = self.form.pending.as_ref().and_then(|c| self.tasks.find_cancel(c)) else {
+            return ("正在准备…".into(), None);
+        };
+        let p = task.progress();
+        let elapsed = task.elapsed_text();
+        let detail =
+            if p.text.is_empty() { "正在连接远程并准备传输…".into() } else { p.text };
+        let text = if elapsed.is_empty() { detail } else { format!("{detail} · {elapsed}") };
+        (text, p.percent)
+    }
+    fn refresh_progress_views(&self) {
+        if self.layout.progress_views.is_empty() {
+            return;
+        }
+        let phase = f64::from(self.ticks % 60) / 60.;
+        let status_info = self.tasks.visible_active().map(|t| self.task_progress_summary(t, true));
+        let form_info = self.form.pending.is_some().then(|| self.form_progress_summary());
+        for view in &self.layout.progress_views {
+            let Some((text, percent)) = (if view.for_form { &form_info } else { &status_info }) else {
+                continue;
+            };
+            if view.label.value() != *text {
+                view.label.set_value(text);
+                view.label.tip(text);
+            }
+            let (old_percent, _) = view.state.get();
+            if *percent != old_percent || (percent.is_none() && self.ticks.is_multiple_of(2)) {
+                view.state.set((*percent, phase));
+                set!(view.bar, setNeedsDisplay: true);
+            }
         }
     }
     pub fn quit(&mut self) {
