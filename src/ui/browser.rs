@@ -400,8 +400,8 @@ impl App {
             self.save();
             return Ok(());
         }
-        if self.tasks.active().is_some_and(|t| t.slot == Slot::Write) {
-            return Err("正在执行仓库操作".into());
+        if self.tasks.busy(&path) {
+            return Err("该目标路径正在执行克隆或创建，请等待完成或先取消。".into());
         }
         if path.exists()
             && (!path.is_dir() || path.read_dir().map_err(|e| e.to_string())?.next().is_some())
@@ -450,7 +450,7 @@ impl App {
         if self.page == Page::Clone {
             let addr = self.form.url.trim();
             validate_remote(addr)?;
-            job = if hg { Job::hg(["clone"]) } else { Job::git(["clone"]) };
+            job = if hg { Job::hg(["clone"]) } else { Job::git(["clone", "--progress"]) };
             if !hg && self.form.bare {
                 job = job.arg("--bare")
             }
@@ -497,25 +497,30 @@ impl App {
         let group =
             if self.cfg.groups.contains(&self.group) { self.group.clone() } else { String::new() };
         let parent = path.parent().filter(|d| d.is_dir()).ok_or("父目录不存在")?.to_path_buf();
-        self.tasks.submit(
-            Slot::Write,
-            if self.page == Page::Clone { "克隆仓库" } else { "创建仓库" },
-            Runner::new(parent, self.cfg.clone()),
-            move |r| {
-                r.execute(job)?;
-                let root = Repository::discover(&path)?.root;
-                for (name, data) in starter {
-                    use std::io::Write;
-                    std::fs::OpenOptions::new()
-                        .create_new(true)
-                        .write(true)
-                        .open(root.join(name))
-                        .and_then(|mut f| f.write_all(data.as_bytes()))
-                        .map_err(|e| format!("已创建仓库，但无法创建 {name}。{e}"))?;
-                }
-                Ok(Payload::Created { root, label, group, account, open })
-            },
-        )?;
+        let runner = Runner::new(parent, self.cfg.clone());
+        let cancel = runner.cancel.clone();
+        let display_name = if label.is_empty() { repo_name(&path) } else { label.clone() };
+        let title = if self.page == Page::Clone {
+            format!("克隆 {display_name}")
+        } else {
+            format!("创建 {display_name}")
+        };
+        let target_key = path.clone();
+        self.tasks.submit_for(Slot::Write, title, target_key, runner, move |r| {
+            r.execute(job)?;
+            let root = Repository::discover(&path)?.root;
+            for (name, data) in starter {
+                use std::io::Write;
+                std::fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(root.join(name))
+                    .and_then(|mut f| f.write_all(data.as_bytes()))
+                    .map_err(|e| format!("已创建仓库，但无法创建 {name}。{e}"))?;
+            }
+            Ok(Payload::Created { root, label, group, account, open })
+        })?;
+        self.form.pending = Some(cancel);
         self.needs_redraw = true;
         Ok(())
     }

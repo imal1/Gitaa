@@ -235,6 +235,100 @@ def stage_and_commit():
 
 
 @test
+def cancel_commit_and_repository_forms():
+    p = init("cancel-actions")
+    first = git(p, "rev-parse", "HEAD")
+    file = p / "README.md"
+    file.write_text("second\n")
+    commit(p, "第二次提交")
+    head = git(p, "rev-parse", "HEAD")
+    file.write_text("staged\n")
+    git(p, "add", "README.md")
+    file.write_text("pending\n")
+    draft = "还没写完的说明"
+    dest = root / "not-created"
+    r = run(
+        "cancel-actions",
+        p,
+        [
+            {"popup": "branchFilter", "choose": "当前分支"},
+            {"popup": "branchFilter", "choose": "所有分支"},
+            select("log", 2),
+            show("prior"),
+            {"shortcut": "k"},
+            {"editDraft": "insert", "text": draft},
+            shot("commit"),
+            {"press": "cancelCommit"},
+            show("back"),
+            "search",
+            {"fields": {"findQuery": "初始"}, "cmd": "findQuery"},
+            "status",
+            {"shortcut": "k"},
+            {"shortcut": "escape"},
+            show("results"),
+            {"press": "cancelSearch"},
+            show("original"),
+            "status",
+            show("draft"),
+            "search",
+            {"shortcut": "escape"},
+            show("previous"),
+            "create",
+            {"fields": {"dir": str(dest)}, "press": "cancelForm"},
+            show("returned"),
+            "home",
+            "add",
+            {"fields": {"dir": str(p)}, "shortcut": "escape"},
+            show("local"),
+            "clone",
+            shot("clone"),
+            {"press": "cancelForm"},
+            show("cancelled"),
+            "remote",
+            "clone",
+            {"shortcut": "escape"},
+            show("remote"),
+        ],
+    )
+    assert r["prior"]["detail"] == r["back"]["detail"] == first
+    assert r["back"]["page"] == "History" and r["back"]["draft"] == draft
+    assert r["results"]["page"] == "Search" and r["results"]["rows"] == 1
+    assert r["results"]["detail"] == first and r["draft"]["draft"] == draft
+    assert r["original"]["page"] == "History" and r["original"]["detail"] == first
+    assert r["original"]["rows"] == 2 and r["previous"]["page"] == "Status"
+    assert r["returned"]["page"] == "Status" and r["returned"]["draft"] == draft
+    assert r["local"]["page"] == r["cancelled"]["page"] == "Local" and not dest.exists()
+    assert r["remote"]["page"] == "Remote"
+    assert git(p, "rev-parse", "HEAD") == head
+    assert git(p, "show", ":README.md") == "staged" and file.read_text() == "pending\n"
+
+
+@test
+def cancel_running_clone():
+    source = init("slow-source")
+    target = root / "cancelled-checkout"
+    (source / ".gitattributes").write_text("README.md filter=slow\n")
+    commit(source, "模拟慢速检出")
+    config = root / "clone.gitconfig"
+    config.write_text('[filter "slow"]\n\tsmudge = "sleep 5; cat"\n')
+    result = run(
+        "cancel-clone",
+        None,
+        [
+            "clone",
+            {"fields": {"url": str(source), "dir": str(target)}, "cmd": "submitForm"},
+            {"enabled": {"submitForm": False}, "press": "cancelFormJob"},
+            show("stopped"),
+            {"enabled": {"submitForm": True}, "press": "cancelForm"},
+            show("back"),
+        ],
+        global_config=config,
+    )
+    assert result["stopped"]["page"] == "Clone" and "已取消" in result["stopped"]["notice"]
+    assert result["back"]["page"] == "Local" and not result["back"]["bookmarks"]
+
+
+@test
 def branch_tag_merge_and_reset():
     p = init("branches")
     original = git(p, "rev-parse", "HEAD")
@@ -404,6 +498,20 @@ def sourcetree_import_bookmarks():
             act("importSourcetree", {"title": "没有可导入的仓库"}),
             shot("library"),
             show("again"),
+            {"popup": "group", "choose": "团队"},
+            show("parent"),
+            {"popup": "group", "choose": "团队/应用"},
+            show("child"),
+            {"popup": "group", "choose": "未分组"},
+            show("ungrouped"),
+            {"popup": "group", "choose": "个人"},
+            "add",
+            {"popup": "dstGroup", "choose": "团队"},
+            {"press": "cancelForm"},
+            show("personal"),
+            {"popup": "group", "choose": "全部分组"},
+            {"popup": "bookmarkSort", "choose": "自定义顺序"},
+            show("unfiltered"),
         ],
         settings={"bookmarks": [original], "groups": ["个人"], "confirm_trust": True},
         extra_env=environment,
@@ -421,6 +529,9 @@ def sourcetree_import_bookmarks():
     assert len(all_repos) == 3 and all_repos[-1]["root"] == str(q)
     assert all_repos[-1]["label"] == "前台" and not all_repos[-1]["group"]
     assert data["again"]["allBookmarks"] == all_repos and not data["again"]["tabs"]
+    assert data["parent"]["filtered"] == data["child"]["filtered"] == [1]
+    assert data["ungrouped"]["filtered"] == [2] and data["personal"]["filtered"] == [0]
+    assert data["unfiltered"]["filtered"] == [0, 1, 2]
     reopened = run(
         "sourcetree-after",
         None,
@@ -1375,9 +1486,17 @@ def fetch_preserves_deep_selection():
     a, b = r["before"], r["after"]
     assert a["detail"] == anchor == b["detail"] and b["offset"] + b["row"] == 1488
     assert abs((a["scrollY"] - 33 * a["row"]) - (b["scrollY"] - 33 * b["row"])) <= 2
-    r = run("deep-restart", None, [show("restored")], config="deep")
+    r = run(
+        "deep-restart",
+        None,
+        [show("restored"), "status", {"press": "cancelCommit"}, show("returned")],
+        config="deep",
+    )
     assert r["restored"]["detail"] == anchor
     assert abs(b["scrollY"] - r["restored"]["scrollY"]) <= 2
+    back = r["returned"]
+    assert back["detail"] == anchor
+    assert back["scrollY"] <= 33 * back["row"] < back["scrollY"] + back["frames"]["log"][3]
 
 
 @test
@@ -3930,6 +4049,412 @@ def github_release_update_check_and_download():
         finally:
             srv.shutdown()
             worker.join(timeout=4)
+
+
+@test
+def ai_commit_generation():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    p = init("ai-commit")
+    before = git(p, "rev-parse", "HEAD")
+    (p / "README.md").write_text('staged text\n含有 "引号" 和 \\ 路径\n')
+    (p / "skip.bin").write_bytes(b"not-for-model\0binary")
+    (p / "notes.txt").write_text("another staged file\n")
+    git(p, "add", ".")
+    (p / "README.md").write_text("unstaged text must stay local")
+    (p / "untracked.txt").write_text("untracked text must stay local")
+    index = git(p, "ls-files", "--stage")
+    requests = []
+    token = "fake-key-for-local-fixture"
+    fields = json.dumps(
+        {"type": "feat", "scope": "ui", "summary": "支持多模型生成", "body": "可编辑草稿"}
+    )
+    outputs = {
+        "/v1/chat/completions": {"choices": [{"message": {"content": fields}}]},
+        "/other/chat/completions": {"choices": [{"message": {"content": "fix: 切换服务"}}]},
+        "/v1/responses": {
+            "output": [
+                {"type": "reasoning"},
+                {"type": "message", "content": [{"type": "output_text", "text": fields}]},
+            ],
+        },
+        "/v1/messages": {"content": [{"type": "text", "text": fields}]},
+        "/v1beta/models/demo:generateContent": {
+            "candidates": [{"content": {"parts": [{"text": "自定义风格的提交说明"}]}}]
+        },
+    }
+
+    class Model(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append((self.path, self.headers, body))
+            data = json.dumps(outputs[self.path]).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host = f"http://127.0.0.1:{server.server_port}"
+        base = host + "/v1"
+
+        def configure(provider, url=base, **kwargs):
+            fields = {f"ai_{k}": v for k, v in kwargs.items()}
+            return act(
+                "repoSettings",
+                dict(
+                    panel(
+                        "仓库设置",
+                        action=5,
+                        ai_provider=provider,
+                        ai_base=url,
+                        ai_model="demo",
+                        **fields,
+                    ),
+                    interactions=[{"event": "action"}],
+                ),
+            )
+
+        confirm = {
+            "title": "AI 生成提交说明",
+            "reportContains": [base, "README.md", "notes.txt", "已排除", "skip.bin"],
+        }
+        replace = {"title": "替换提交说明", "reportContains": ["支持多模型生成"]}
+        try:
+            results = run(
+                "ai-commit",
+                p,
+                [
+                    {"temporaryKeychain": True},
+                    "status",
+                    {"enabled": {"aiGen": True}, "ax": {"aiGen": "AI 生成提交说明"}},
+                    act("aiGen", {"title": "尚未配置模型"}),
+                    act(
+                        "settings",
+                        {
+                            "title": "Gitaa 设置",
+                            "interactions": [{"event": "aiSettings"}],
+                            "cancel": True,
+                        },
+                        dict(
+                            panel("AI 生成", base=base, model="demo", key=token),
+                            capture="ai-settings",
+                        ),
+                        {"title": "Gitaa 设置", "cancel": True},
+                    ),
+                    act("aiGen", dict(confirm, answer=1)),
+                    show("cancelled"),
+                    {
+                        "press": "aiGen",
+                        "dialogs": [dict(confirm, reportContains=["首次", "skip.bin"])],
+                    },
+                    shot("generated"),
+                    {"resize": [950, 710]},
+                    shot("narrow"),
+                    act(
+                        "aiGen",
+                        dict(confirm, reportExcludes=["首次"]),
+                        dict(replace, answer=1),
+                        fields={"draft": "保留原文"},
+                    ),
+                    show("kept"),
+                    configure(1, key=token, template="{type}: {summary}\n\n{body}"),
+                    act(
+                        "aiGen", dict(confirm, reportContains=["首次", "OpenAI Responses"]), replace
+                    ),
+                    show("responses"),
+                    configure(2, key=token, template="{summary}"),
+                    act("aiGen", confirm, replace),
+                    show("anthropic"),
+                    act(
+                        "repoSettings",
+                        dict(
+                            panel("仓库设置", action=3),
+                            interactions=[{"event": "action"}, {"expect": {"action": 3}}],
+                            capture="repo-settings-info",
+                            cancel=True,
+                        ),
+                    ),
+                    act(
+                        "repoSettings",
+                        dict(
+                            panel(
+                                "仓库设置",
+                                action=5,
+                                ai_provider=3,
+                                ai_base=host + "/v1beta",
+                                ai_model="demo",
+                                ai_key=token,
+                                ai_mode=1,
+                                ai_prompt="只写标题",
+                            ),
+                            interactions=[{"event": "action"}, {"event": "ai_mode"}],
+                            capture="ai-prompt",
+                        ),
+                    ),
+                    act("aiGen", confirm, {"title": "替换提交说明"}),
+                    show("gemini"),
+                    configure(0, mode=0, template="", key=token),
+                    act("aiGen", confirm, replace),
+                    show("local"),
+                    configure(0, url=host + "/other"),
+                    act(
+                        "aiGen",
+                        dict(confirm, reportContains=["首次", "/other/chat/completions"]),
+                        {"title": "替换提交说明"},
+                    ),
+                    show("changed"),
+                ],
+                settings={"material": "solid"},
+            )
+        finally:
+            server.shutdown()
+            thread.join(timeout=4)
+
+    assert not results["cancelled"]["draft"]
+    assert results["generated"]["draft"] == "feat(ui): 支持多模型生成"
+    assert results["kept"]["draft"] == "保留原文"
+    assert results["responses"]["draft"] == "feat: 支持多模型生成\n\n可编辑草稿"
+    assert results["anthropic"]["draft"] == "支持多模型生成"
+    assert results["gemini"]["draft"] == "自定义风格的提交说明"
+    assert results["local"]["draft"] == results["generated"]["draft"]
+    assert results["changed"]["draft"] == "fix: 切换服务"
+    for name in ["generated", "narrow"]:
+        frames = results[name]["frames"]
+        assert frames["aiGen"][0] + frames["aiGen"][2] < frames["messages"][0]
+        assert frames["messages"][0] + frames["messages"][2] < frames["commitOptions"][0]
+    assert len(requests) == 7
+    assert [path for path, _, _ in requests] == [
+        "/v1/chat/completions",
+        "/v1/chat/completions",
+        "/v1/responses",
+        "/v1/messages",
+        "/v1beta/models/demo:generateContent",
+        "/v1/chat/completions",
+        "/other/chat/completions",
+    ]
+    for _, _, body in requests:
+        text = json.dumps(body, ensure_ascii=False)
+        assert "staged text" in text and "another staged file" in text and "引号" in text
+        assert not any(
+            s in text
+            for s in ["skip.bin", "not-for-model", "unstaged", "untracked", "保留原文", token]
+        )
+    assert requests[0][1]["Authorization"] == f"Bearer {token}"
+    assert requests[2][2]["store"] is False and "input" in requests[2][2]
+    assert requests[3][1]["x-api-key"] == token and requests[3][1]["anthropic-version"]
+    assert requests[4][1]["x-goog-api-key"] == token
+    assert "只写标题" in requests[4][2]["systemInstruction"]["parts"][0]["text"]
+    assert requests[5][1]["Authorization"] == f"Bearer {token}"
+    assert all(h not in requests[6][1] for h in ["Authorization", "x-api-key", "x-goog-api-key"])
+    saved = (root / "config-ai-commit" / "settings.json").read_text()
+    assert token not in saved and "another staged file" not in saved
+    assert not json.loads(saved)["ai"]["has_key"]
+    assert git(p, "rev-parse", "HEAD") == before and git(p, "ls-files", "--stage") == index
+    assert (p / "README.md").read_text() == "unstaged text must stay local"
+
+
+@test
+def ai_commit_guards():
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    p = init("ai-guards")
+    other = init("ai-second")
+    before = git(p, "rev-parse", "HEAD")
+    (p / "skip.bin").write_bytes(b"not-for-model\0binary")
+    calls = []
+    token = "private-local-test-token"
+
+    class Model(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            calls.append((self.headers.get("Authorization"), json.loads(raw)))
+            n = len(calls)
+            if n == 2:
+                (p / "external.txt").write_text("new index\n")
+                git(p, "add", "external.txt")
+            if n >= 3:
+                time.sleep(0.6)
+            content = json.dumps({"type": "fix", "summary": "生成结果"})
+            data = {"error": token} if n == 1 else {"choices": [{"message": {"content": content}}]}
+            self.send_response(413 if n == 1 else 200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            try:
+                self.wfile.write(json.dumps(data).encode())
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # The cancel button can terminate curl before the reply.
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}/v1"
+        confirm = {
+            "title": "AI 生成提交说明",
+            "reportContains": ["64 KiB", "修改上次提交", "已排除", "skip.bin", "large.txt"],
+        }
+        try:
+            run(
+                "ai-binary",
+                p,
+                [
+                    "status",
+                    {"enabled": {"aiGen": False}},
+                    "stageAll",
+                    act("aiGen", error="只有二进制"),
+                ],
+                settings={"ai": {"base_url": base, "model": "demo"}},
+            )
+            assert not calls
+            (p / "large.txt").write_text(("x" * 128 + "\n") * 600 + "last staged line\n")
+            git(p, "add", "large.txt")
+            result = run(
+                "ai-guards",
+                p,
+                [
+                    {"temporaryKeychain": True},
+                    "status",
+                    act(
+                        "repoSettings",
+                        dict(
+                            panel("仓库设置", action=5, ai_base=base, ai_model="demo", ai_key=token),
+                            interactions=[{"event": "action"}],
+                        ),
+                    ),
+                    "amend",
+                    act("aiGen", dict(confirm, answer=1)),
+                    act("aiGen", confirm, error="HTTP 413"),
+                    show("rejected"),
+                    act("aiGen", confirm, error="请重新生成"),
+                    show("stale"),
+                    "refresh",
+                    act("aiGen", confirm),
+                    {"duringTask": "AI 生成提交说明", "fields": {"draft": "正在编辑"}},
+                    show("edited"),
+                    act(
+                        "aiGen",
+                        confirm,
+                        {
+                            "title": "替换提交说明",
+                            "reportContains": ["fix: 生成结果"],
+                            "rewrite": str(p / ".git" / "HEAD"),
+                            "contents": before + "\n",
+                        },
+                        error="请重新生成",
+                    ),
+                    show("moved"),
+                    "refresh",
+                    act("aiGen", confirm),
+                    {"duringTask": "AI 生成提交说明", "press": "aiGen"},
+                    show("cancelled"),
+                    act("aiGen", confirm),
+                    {"duringTask": "AI 生成提交说明", "cmd": "open_path:" + str(other)},
+                    show("other"),
+                    "prevTab",
+                    show("back"),
+                ],
+            )
+            # Cross curl's config-line limit. An @ at a fragment boundary must stay literal.
+            large = "@" * (11 * 1024 * 1024)
+            (p / "large.txt").write_text(large + "\nlast staged line\n")
+            git(p, "add", "large.txt")
+            complete = run(
+                "ai-large",
+                p,
+                [
+                    {"temporaryKeychain": True},
+                    "status",
+                    act(
+                        "repoSettings",
+                        dict(
+                            panel("仓库设置", action=5, ai_base=base, ai_model="demo", ai_key=token),
+                            interactions=[{"event": "action"}],
+                        ),
+                    ),
+                    act(
+                        "aiGen",
+                        {"title": "AI 生成提交说明", "reportContains": ["64 KiB", "large.txt"]},
+                    ),
+                    show("complete"),
+                ],
+            )
+        finally:
+            server.shutdown()
+            thread.join(timeout=4)
+    assert result["rejected"]["draft"] == result["stale"]["draft"] == "初始提交"
+    assert "请重新生成" in result["edited"]["notice"]
+    assert "已取消" in result["cancelled"]["notice"]
+    assert all(result[k]["draft"] == "正在编辑" for k in ["edited", "moved", "cancelled"])
+    assert result["back"]["draft"] == "正在编辑" and not result["other"]["draft"]
+    assert 5 <= len(calls) <= 7
+    assert complete["complete"]["draft"] == "fix: 生成结果"
+    assert large in calls[-1][1]["messages"][1]["content"]
+    for auth, body in calls:
+        diff = body["messages"][1]["content"]
+        assert auth == "Bearer " + token
+        assert len(diff.encode()) > 65536 and diff.endswith("+last staged line\n")
+        assert "skip.bin" not in diff and "正在编辑" not in diff
+    saved = (root / "config-ai-guards" / "settings.json").read_text()
+    assert json.loads(saved)["ai"]["has_key"] and token not in saved
+    assert git(p, "rev-parse", "HEAD") == before
+
+
+@test
+def ai_commit_during_merge_and_rebase():
+    p = init("ai-operations")
+    git(p, "switch", "-qc", "side")
+    (p / "README.md").write_text("side\n")
+    commit(p, "side")
+    git(p, "switch", "-q", "main")
+    git(p, "merge", "--no-commit", "--no-ff", "side")
+
+    def cancel(operation):
+        before = git(p, "ls-files", "--stage")
+        result = run(
+            "ai-" + operation,
+            p,
+            [
+                "status",
+                show("before"),
+                act(
+                    "aiGen",
+                    {
+                        "title": "AI 生成提交说明",
+                        "reportContains": [operation, "首次", "README.md"],
+                        "answer": 1,
+                    },
+                ),
+                show("after"),
+            ],
+            settings={"ai": {"base_url": "http://127.0.0.1:1/v1", "model": "demo"}},
+        )
+        assert result["after"]["operation"] == operation
+        assert result["before"]["draft"] == result["after"]["draft"]
+        assert git(p, "ls-files", "--stage") == before
+
+    cancel("merge")
+    git(p, "merge", "--abort")
+    (p / "README.md").write_text("main\n")
+    commit(p, "main")
+    try:
+        git(p, "rebase", "side")
+    except subprocess.CalledProcessError:
+        assert "UU README.md" in git(p, "status", "--porcelain")
+    (p / "README.md").write_text("resolved\n")
+    git(p, "add", "README.md")
+    cancel("rebase")
 
 
 if any(r["status"] == "failed" for r in results):

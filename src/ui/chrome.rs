@@ -359,9 +359,46 @@ impl App {
         pill.add(&check_icon);
         let label = text(&pill, rect(34., 8., w - 104., 18.), s, 12.5, p.fg, false);
         label.tip(s);
-        overlay(&pill, rect(0., 0., w - 64., 34.), "查看命令历史", "commands");
+        let (tip, action) = if self.ready_repo.is_some() {
+            ("打开已就绪的仓库", "openReady")
+        } else {
+            ("查看命令历史", "commands")
+        };
+        overlay(&pill, rect(0., 0., w - 64., 34.), tip, action);
         let close = button(&pill, rect(w - 60., 5., 52., 24.), "关闭", "dismiss");
         close.resize(RIGHT);
+    }
+    fn status_progress(&mut self, bar: &Obj, right_edge: f64, h: f64) {
+        let Some((summary, percent)) =
+            self.tasks.visible_active().map(|t| self.task_progress_summary(t, true))
+        else {
+            return;
+        };
+        let p = self.pal;
+        let cy = (h - 18.) / 2.;
+        let cancel = flat(bar, rect(right_edge - 52., 2., 46., h - 4.), "取消", "cancelJob");
+        cancel.tip("取消当前后台任务");
+        cancel.resize(RIGHT);
+        let phase = f64::from(self.ticks % 60) / 60.;
+        let state = Rc::new(std::cell::Cell::new((percent, phase)));
+        let track_x = right_edge - 130.;
+        let track =
+            progress_bar(bar, rect(track_x, ((h - 6.) / 2.).round(), 72., 6.), state.clone(), p, RIGHT);
+        let label_w = (right_edge - 480.).clamp(160., 360.);
+        let label_x = track_x - label_w - 8.;
+        let label = text(bar, rect(label_x, cy, label_w, 18.), &summary, 11.5, p.blue, false);
+        set!(label, setAlignment: 2isize);
+        label.tip(&summary);
+        label.resize(RIGHT);
+        let click =
+            overlay(bar, rect(label_x, 0., track_x + 72. - label_x, h), "查看后台任务进度", "bgTasks");
+        click.resize(RIGHT);
+        self.layout.progress_views.push(super::layout::ProgressView {
+            label,
+            bar: track,
+            state,
+            for_form: false,
+        });
     }
     fn status_bar(&mut self, root: &Obj, h: f64) {
         let p = self.pal;
@@ -371,6 +408,7 @@ impl App {
         root.add(&bar);
         line(&bar, 0., 0., bar.w(), 1., p.line, FLEX_W);
         let cy = (h - 18.) / 2.;
+        let active_id = self.tasks.visible_active().map(|t| t.id);
         if self.page.repository() {
             let snap = &self.s.snapshot;
             let branch = if snap.branch.is_empty() { "—" } else { &snap.branch };
@@ -414,9 +452,10 @@ impl App {
                 "已同步".into()
             };
             let summary = format!("{vcs}   ·   {sync}");
+            let reserve = if active_id.is_some() { 590. } else { 290. };
             text(
                 &bar,
-                rect(x, cy, (bar.w() - x - 290.).max(120.), 18.),
+                rect(x, cy, (bar.w() - x - reserve).max(80.), 18.),
                 &summary,
                 11.5,
                 p.muted,
@@ -441,18 +480,8 @@ impl App {
             bar.add(&cmd_view);
             overlay(&cmd_view, cmd_view.bounds(), "命令历史", "commands");
             line(&bar, cmd_x - 8., (h - 12.) / 2., 1., 12., p.line, RIGHT);
-            if let Some(task) = self
-                .tasks
-                .active()
-                .filter(|t| t.slot == Slot::Write || t.since.elapsed().as_millis() > 350)
-            {
-                let cancel = flat(&bar, rect(cmd_x - 56., 2., 42., h - 4.), "取消", "cancelJob");
-                cancel.resize(RIGHT);
-                let busy_label = format!("{} …", task.title);
-                let status =
-                    text(&bar, rect(cmd_x - 246., cy, 184., 18.), &busy_label, 11.5, p.blue, false);
-                set!(status, setAlignment: 2isize);
-                status.resize(RIGHT);
+            if active_id.is_some() {
+                self.status_progress(&bar, cmd_x - 12., h);
             } else {
                 let ref_btn = canvas(
                     rect(cmd_x - 34., (h - 20.) / 2., 20., 20.),
@@ -472,30 +501,30 @@ impl App {
                 let label = text(&bar, rect(cmd_x - 196., cy, 156., 18.), &when, 11.5, p.muted, false);
                 set!(label, setAlignment: 2isize);
                 label.resize(RIGHT);
-            }
-            if let Some(upd) = &self.available_update {
-                let tag_text = format!("新版本 {}", upd.tag);
-                let uw = (tag_text.chars().count() as f64 * 8.5 + 22.).clamp(82., 148.);
-                let ux = cmd_x - 210. - uw;
-                let pill_text = tag_text.clone();
-                let pill = canvas(
-                    rect(ux, (h - 19.) / 2., uw, 19.),
-                    Rc::new(move |r, _| {
-                        round_alpha(r, 9.5, p.accent, if p.dark { 0.28 } else { 0.14 });
-                        stroke_round(
-                            rect(0.5, 0.5, r.size.width - 1., r.size.height - 1.),
-                            9.5,
-                            1.,
-                            p.accent,
-                            0.4,
-                        );
-                        print(r, &pill_text, &font(11., true), p.blue, 1);
-                    }),
-                );
-                pill.resize(RIGHT);
-                bar.add(&pill);
-                let b = overlay(&pill, pill.bounds(), &tag_text, "showUpdate");
-                self.layout.keep("updateBadge", b);
+                if let Some(upd) = &self.available_update {
+                    let tag_text = format!("新版本 {}", upd.tag);
+                    let uw = (tag_text.chars().count() as f64 * 8.5 + 22.).clamp(82., 148.);
+                    let ux = cmd_x - 210. - uw;
+                    let pill_text = tag_text.clone();
+                    let pill = canvas(
+                        rect(ux, (h - 19.) / 2., uw, 19.),
+                        Rc::new(move |r, _| {
+                            round_alpha(r, 9.5, p.accent, if p.dark { 0.28 } else { 0.14 });
+                            stroke_round(
+                                rect(0.5, 0.5, r.size.width - 1., r.size.height - 1.),
+                                9.5,
+                                1.,
+                                p.accent,
+                                0.4,
+                            );
+                            print(r, &pill_text, &font(11., true), p.blue, 1);
+                        }),
+                    );
+                    pill.resize(RIGHT);
+                    bar.add(&pill);
+                    let b = overlay(&pill, pill.bounds(), &tag_text, "showUpdate");
+                    self.layout.keep("updateBadge", b);
+                }
             }
         } else {
             let count = self.cfg.bookmarks.len();
@@ -513,7 +542,10 @@ impl App {
                 }),
             );
             bar.add(&left);
-            if let Some(upd) = &self.available_update {
+            if active_id.is_some() {
+                line(&bar, bar.w() - 92., (h - 12.) / 2., 1., 12., p.line, RIGHT);
+                self.status_progress(&bar, bar.w() - 96., h);
+            } else if let Some(upd) = &self.available_update {
                 let tag_text = format!("新版本 {}", upd.tag);
                 let uw = (tag_text.chars().count() as f64 * 8.5 + 22.).clamp(82., 148.);
                 let pill_text = tag_text.clone();
@@ -1149,13 +1181,15 @@ impl App {
         } else {
             "新建仓库"
         };
+        let pending = self.form.pending.is_some();
+        let extra_h = if pending { 56. } else { 0. };
         let host = transparent_scroll(parent, parent.bounds(), false);
         host.resize(FILL);
         let area = clear_panel(rect(
             0.,
             0.,
             parent.w() - 16.,
-            parent.h().max(if cloning && self.form.expanded { 700. } else { 540. }),
+            parent.h().max((if cloning && self.form.expanded { 700. } else { 540. }) + extra_h),
         ));
         area.resize(FLEX_W);
         set!(host,setDocumentView:&*area);
@@ -1167,7 +1201,7 @@ impl App {
             420.
         } else {
             348.
-        };
+        } + extra_h;
         let card = canvas(
             rect(left, 88., 680., card_h),
             Rc::new(move |r, _| {
@@ -1372,19 +1406,108 @@ impl App {
             }
         }
         let width = if adding { 130. } else { 104. };
-        let btn_title = label;
+        if pending {
+            let (prog_text, percent) = self.form_progress_summary();
+            let phase = f64::from(self.ticks % 60) / 60.;
+            let state = Rc::new(std::cell::Cell::new((percent, phase)));
+            let prog_label = text(&card, rect(fx, action_y, 648., 18.), &prog_text, 12., p.blue, false);
+            prog_label.tip(&prog_text);
+            let prog_bar = progress_bar(&card, rect(fx, action_y + 22., 648., 6.), state.clone(), p, 0);
+            text(
+                &card,
+                rect(fx, action_y + 32., 648., 16.),
+                "可点击「后台运行」或切换其他标签页继续操作，完成后自动提醒",
+                11.5,
+                p.muted,
+                false,
+            );
+            self.layout.progress_views.push(super::layout::ProgressView {
+                label: prog_label,
+                bar: prog_bar,
+                state,
+                for_form: true,
+            });
+            action_y += 56.;
+        }
+        let btn_title = if !pending {
+            label
+        } else if cloning {
+            "克隆中…"
+        } else {
+            "创建中…"
+        };
+        let busy = pending;
         let action = canvas(
             rect(fx, action_y, width, 32.),
             Rc::new(move |r, _| {
-                round(r, 9., p.accent);
-                print(r, btn_title, &font(13.5, true), 0xffffff, 1);
+                round(r, 9., if busy { p.soft } else { p.accent });
+                print(r, btn_title, &font(13.5, true), if busy { p.muted } else { 0xffffff }, 1);
             }),
         );
         card.add(&action);
-        let b = overlay(&action, action.bounds(), label, "submitForm");
-        b.enable(!self.tasks.active().is_some_and(|t| t.slot == Slot::Write));
+        let b = overlay(&action, action.bounds(), btn_title, "submitForm");
+        b.enable(!busy);
         self.layout.keep("submitForm", b);
+        let r = rect(fx + width + 8., action_y, 88., 32.);
+        if pending {
+            let label = if cloning { "取消克隆" } else { "取消创建" };
+            let cancel = button(&card, r, label, "cancelFormJob");
+            cancel.tip("停止当前任务，目标目录可能保留部分文件");
+            self.layout.keep("cancelFormJob", cancel);
+            let bg = button(
+                &card,
+                rect(fx + width + 104., action_y, 88., 32.),
+                "后台运行",
+                "backgroundForm",
+            );
+            bg.tip("返回工作区继续其他操作，任务将在后台持续运行");
+            self.layout.keep("backgroundForm", bg);
+        } else {
+            let cancel = cancel_button(&card, r, "cancelForm", "关闭表单并返回（Esc）");
+            self.layout.keep("cancelForm", cancel);
+        }
     }
+}
+
+fn progress_bar(
+    parent: &Obj,
+    r: Rect,
+    state: Rc<std::cell::Cell<(Option<u8>, f64)>>,
+    p: Palette,
+    mask: usize,
+) -> Obj {
+    let view = canvas(
+        r,
+        Rc::new(move |bounds, _| {
+            let radius = bounds.size.height / 2.;
+            round(bounds, radius, p.soft);
+            let (percent, phase) = state.get();
+            if let Some(pct) = percent {
+                let frac = f64::from(pct.min(100)) / 100.;
+                let fill_w =
+                    (bounds.size.width * frac).max(if pct > 0 { bounds.size.height } else { 0. });
+                if fill_w > 0. {
+                    round(
+                        rect(0., 0., fill_w.min(bounds.size.width), bounds.size.height),
+                        radius,
+                        p.accent,
+                    );
+                }
+            } else {
+                let seg = (bounds.size.width * 0.34).max(16.).min(bounds.size.width);
+                let travel = bounds.size.width + seg;
+                let start = phase * travel - seg;
+                let x0 = start.max(0.);
+                let x1 = (start + seg).min(bounds.size.width);
+                if x1 > x0 + 1. {
+                    round(rect(x0, 0., x1 - x0, bounds.size.height), radius, p.accent);
+                }
+            }
+        }),
+    );
+    view.resize(mask);
+    parent.add(&view);
+    view
 }
 
 fn browser_field(parent: &Obj, r: Rect, s: &str, labels: (&str, &str), p: Palette) -> Obj {

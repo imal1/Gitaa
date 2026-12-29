@@ -45,6 +45,7 @@ impl App {
                 Ok(())
             }
             "commit" => self.commit(),
+            "aiGen" => self.ai_generate(),
             "commitOptions" => {
                 let chk = |s: bool, yes: &'static str, no: &'static str| if s { yes } else { no };
                 let mut entries = vec![(chk(self.s.amend, "✓ 修改上次提交", "修改上次提交"), "amend")];

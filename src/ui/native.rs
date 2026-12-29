@@ -137,7 +137,11 @@ impl Native for Obj {
         set!(self,setBackgroundColor:&*color(rgb))
     }
     fn picked(&self) -> usize {
-        let i: isize = send!(self, indexOfSelectedItem);
+        let i: isize = if send!(self,respondsToSelector:objc2::sel!(selectedSegment)) {
+            send!(self, selectedSegment)
+        } else {
+            send!(self, indexOfSelectedItem)
+        };
         i.max(0) as usize
     }
     fn set_frame(&self, r: Rect) {
@@ -210,8 +214,16 @@ pub fn input(parent: &Obj, r: Rect, s: &str, placeholder: &str, key: &str, searc
     parent.add(&field);
     field
 }
+pub fn cancel_button(parent: &Obj, r: Rect, cmd: &str, tip: &str) -> Obj {
+    let b = button(parent, r, "取消", cmd);
+    set!(b,setKeyEquivalent:&*ns("\u{1b}"));
+    b.tip(tip);
+    b
+}
 pub fn popup(parent: &Obj, r: Rect, items: &[&str], idx: usize, key: &str) -> Obj {
     let b = new_view!(NSPopUpButton, r);
+    // These items are values. Only the popup itself has a command to validate.
+    set!(b,setAutoenablesItems:false);
     for item in items {
         set!(b,addItemWithTitle:&*ns(item))
     }
@@ -262,6 +274,11 @@ pub fn transparent_scroll(parent: &Obj, r: Rect, horiz: bool) -> Obj {
     set!(clip,setDrawsBackground:false);
     parent.add(&s);
     s
+}
+pub fn is_chinese() -> bool {
+    let langs: Obj = unsafe { msg_send![class!(NSLocale), preferredLanguages] };
+    let first: Option<Str> = send!(langs, firstObject);
+    first.is_none_or(|s| s.to_string().to_ascii_lowercase().starts_with("zh"))
 }
 pub fn reduce_transparency() -> bool {
     let ws: Obj = unsafe { msg_send![class!(NSWorkspace), sharedWorkspace] };

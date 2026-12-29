@@ -45,6 +45,42 @@ impl App {
                 self.tasks.cancel_active();
                 true
             }
+            "bgTasks" => {
+                let items: Vec<(u64, String, String)> = self
+                    .tasks
+                    .active_list()
+                    .into_iter()
+                    .map(|t| {
+                        let (summary, _) = self.task_progress_summary(t, false);
+                        (t.id, summary, t.root.display().to_string())
+                    })
+                    .collect();
+                if items.is_empty() {
+                    self.notify("当前没有进行中的后台任务");
+                    return Ok(());
+                }
+                let mut d = super::dialog::Dialog::wide(self.pal, 640.);
+                let labels: Vec<String> =
+                    items.iter().map(|(_, summary, root)| format!("{summary}  ({root})")).collect();
+                let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+                d.note("后台任务在独立线程运行，可以继续在主窗口操作其他仓库。");
+                d.choose("task", "进行中的任务", &refs, 0);
+                if d.run("后台任务", "取消所选任务") {
+                    if let Some((id, _, _)) = items.get(d.idx("task")) {
+                        self.tasks.cancel(*id);
+                        self.notify("已请求取消任务");
+                    }
+                    return Ok(());
+                }
+                false
+            }
+            "openReady" => {
+                if let Some(path) = self.ready_repo.take() {
+                    self.notice.clear();
+                    self.open(&path)?;
+                }
+                true
+            }
             "commands" => {
                 self.display(
                     "命令历史",
@@ -54,6 +90,7 @@ impl App {
             }
             "dismiss" => {
                 self.notice.clear();
+                self.ready_repo = None;
                 true
             }
             "home" => {
@@ -78,6 +115,42 @@ impl App {
                 });
                 self.form =
                     Form { open: self.cfg.open_after_clone, recursive: true, ..Default::default() };
+                true
+            }
+            "cancelFormJob" => {
+                if let Some(cancel) = &self.form.pending {
+                    cancel.stop();
+                }
+                true
+            }
+            "backgroundForm" => {
+                if !matches!(self.page, Page::Clone | Page::Create) {
+                    return Ok(());
+                }
+                self.tasks.retire(Slot::Probe);
+                let (page, repo, group) = std::mem::take(&mut self.before_form);
+                self.group = group;
+                self.page = if page == Page::Remote { Page::Remote } else { Page::Local };
+                self.form = Form::default();
+                if let Some(path) = repo.filter(|p| self.cfg.open.contains(p)) {
+                    self.open(&path)?;
+                }
+                self.notify("已转入后台运行，可在底部状态栏查看实时进度");
+                true
+            }
+            "cancelForm" => {
+                if !matches!(self.page, Page::Clone | Page::Create | Page::Add) {
+                    return Ok(());
+                }
+                self.tasks.retire(Slot::Probe);
+                let (page, repo, group) = std::mem::take(&mut self.before_form);
+                self.group = group;
+                self.page = if page == Page::Remote { Page::Remote } else { Page::Local };
+                self.needs_redraw = true;
+                if let Some(path) = repo.filter(|p| self.cfg.open.contains(p)) {
+                    self.open(&path)?;
+                }
+                self.form = Form::default();
                 true
             }
             "open" => {
@@ -237,6 +310,7 @@ impl App {
                         ("Git 全局设置…", "globalGit"),
                         ("外部工具…", "tools"),
                         ("网络设置…", "networkSettings"),
+                        ("后台任务…", "bgTasks"),
                         ("命令历史", "commands"),
                         ("-", ""),
                         ("使用帮助", "help"),
@@ -271,14 +345,29 @@ impl App {
                 self.stage(self.s.source != Source::Index && !hg_selected, false)?;
                 false
             }
-            "history" | "search" | "status" => {
+            "history" | "search" | "status" | "cancelCommit" | "cancelSearch" => {
+                if cmd == "cancelCommit" && self.page != Page::Status
+                    || cmd == "cancelSearch" && self.page != Page::Search
+                {
+                    return Ok(());
+                }
                 if self.repo()?.bare && cmd == "status" {
                     return Err("裸仓库没有工作区，请先创建工作树。".into());
                 }
-                let next = match cmd {
-                    "status" => Page::Status,
-                    "search" => Page::Search,
-                    _ => Page::History,
+                let (next, work_row) = match cmd {
+                    "status" => (Page::Status, false),
+                    "search" => (Page::Search, false),
+                    "cancelCommit" => self.s.before_commit.unwrap_or((Page::History, false)),
+                    "cancelSearch" => {
+                        let Some(origin) = self.s.before_search.take() else {
+                            return self.route("history");
+                        };
+                        self.s.query = origin.query;
+                        self.s.log_start = origin.log_start;
+                        self.s.revision = origin.revision;
+                        (origin.page, origin.work_row)
+                    }
+                    _ => (Page::History, false),
                 };
                 if self.page == next {
                     if next == Page::Search
@@ -292,20 +381,37 @@ impl App {
                 self.s.compare_to.clear();
                 self.s.browse_tree = false;
                 let old = self.page;
+                let from_search = old == Page::Search
+                    || old == Page::Status && matches!(self.s.before_commit, Some((Page::Search, _)));
+                if cmd == "search" {
+                    self.s.before_search = Some(SearchOrigin {
+                        page: old,
+                        query: self.s.query.clone(),
+                        log_start: self.s.log_start,
+                        revision: self.s.revision.clone(),
+                        work_row: self.s.work_row,
+                    });
+                } else if cmd == "status" {
+                    self.s.before_commit = Some((old, self.s.work_row));
+                } else if next == Page::History {
+                    self.s.before_commit = None;
+                    self.s.before_search = None;
+                }
                 self.page = next;
-                self.s.work_row = false;
+                self.s.work_row = work_row;
                 self.s.filter.clear();
                 self.reset_scroll = true;
                 self.s.detail = Rc::default();
                 self.s.clear_diff();
                 self.tasks.retire(Slot::Log);
+                self.s.focus_next_log = false;
                 self.tasks.retire(Slot::Inspect);
                 self.tasks.retire(Slot::Stats);
                 self.tasks.retire(Slot::Diff);
                 if next == Page::Status {
                     self.show_work_diff()?
                 } else {
-                    if old == Page::Search || next == Page::Search {
+                    if cmd == "search" || cmd == "history" && from_search {
                         self.s.log_start = 0;
                         self.s.query = Query {
                             all_remotes: self.cfg.remote_branches,
@@ -314,7 +420,11 @@ impl App {
                         };
                         self.s.revision.clear()
                     }
-                    self.load_log(false)?
+                    self.load_log(false)?;
+                    // Locate the previous selection before asking the table to scroll to it.
+                    if matches!(cmd, "cancelCommit" | "cancelSearch") {
+                        self.s.focus_next_log = true;
+                    }
                 }
                 true
             }

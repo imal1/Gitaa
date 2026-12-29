@@ -173,7 +173,7 @@ impl App {
                 d.tick("sign", "默认对提交签名", cfg.sign);
                 d.tick("allTags", "默认抓取所有标签", cfg.fetch_tags);
                 d.tick("tags", "默认请求强制更新标签（操作前再次确认）", cfg.force_fetch_tags);
-                if !d.run("Gitaa 设置", "保存") {
+                if !self.run_settings_with_ai(&mut d)? {
                     return Ok(());
                 }
                 let mut cfg = self.cfg.clone();
@@ -435,8 +435,10 @@ impl App {
     }
 
     fn repository_settings(&mut self) -> Result<()> {
-        let root = self.repo()?.root;
-        let git = self.git();
+        let repo = self.repo()?;
+        let root = repo.root.clone();
+        let git = repo.is_git();
+        let p = self.pal;
         let s = &self.s.snapshot;
         let (name, email) = s.identity.split_once(" <").unwrap_or((&s.identity, ""));
         let email = email.trim_end_matches('>');
@@ -449,49 +451,220 @@ impl App {
             .unwrap_or("");
         let mut choices = vec!["自动匹配".to_string()];
         choices.extend(self.cfg.accounts.iter().map(|a| a.id()));
-        let mut d = Dialog::wide(self.pal, 640.);
+        let w = 640.;
+        let mut d = Dialog::wide(p, w);
         d.note(&root.to_string_lossy());
-        d.choose(
-            "action",
-            "设置类别",
-            &["常规", "管理远程仓库…", "配置托管账户…", "查看仓库信息", "在编辑器中打开配置"],
-            0,
-        );
-        d.heading("提交身份");
-        d.field("user", "姓名", name);
-        d.field("mail", "电子邮件", email);
+        let mut categories = vec!["常规", "远程仓库", "托管账户", "仓库信息", "配置文件"];
+        let mut accept_titles =
+            vec!["保存", "管理远程仓库…", "配置托管账户…", "复制信息", "在编辑器中打开"];
         if git {
-            d.heading("Git");
-            let accounts = choices.iter().map(String::as_str).collect::<Vec<_>>();
-            d.choose("account", "HTTPS 账户", &accounts, row(&accounts, assigned));
-            d.field("template", "提交模板路径", &s.template_path);
-            d.field("signkey", "签名密钥或公钥路径", &s.signing_key);
-            let kinds = ["openpgp", "ssh", "x509"];
-            d.choose("format", "签名格式", &kinds, row(&kinds, &s.signing_format));
-            d.field("allowedSigners", "SSH 签名者文件", &s.allowed_signers);
-            d.tick("signDefault", "默认对该仓库的提交签名", s.sign_commits);
-            let modes = ["simple", "current", "upstream", "matching", "nothing"];
-            d.choose("push", "默认推送方式", &modes, row(&modes, &s.push_default));
-            let endings = ["false", "input", "true"];
-            d.choose(
-                "autocrlf",
-                "自动转换换行符",
-                &["不自动转换", "只在提交时转换为 LF", "检出时 CRLF，提交时 LF"],
-                row(&endings, &s.autocrlf),
-            );
-            d.note(&format!(
-                "凭据助手    {}",
-                if s.credentials_helper.is_empty() { "未指定" } else { &s.credentials_helper }
-            ));
+            categories.push("AI 生成");
+            accept_titles.push("保存 AI 配置");
         }
-        d.note("只写入本仓库设置。全局配置不会更改。");
-        if !d.run("仓库设置", "确定") {
+        let host = d.container();
+        let tabs = new_view!(NSSegmentedControl, rect(14., 40., w - 28., 28.));
+        set!(tabs,setSegmentCount:categories.len() as isize);
+        set!(tabs,setTrackingMode:0usize);
+        set!(tabs,setSegmentDistribution:1isize);
+        for (i, label) in categories.iter().enumerate() {
+            set!(tabs,setLabel:&*ns(label),forSegment:i as isize);
+        }
+        set!(tabs,setSelectedSegment:0isize);
+        set!(tabs,setAccessibilityLabel:&*ns("设置类别"));
+        tabs.action("dialog.action");
+        host.add(&tabs);
+        d.at("action".into(), tabs.clone());
+
+        let tab_top = 76.;
+        let general = super::art::panel(rect(0., tab_top, w, 400.), p.bar);
+        let general_h = d.pane(general.clone(), 0., |d| {
+            d.heading("提交身份");
+            d.field("user", "姓名", name);
+            d.field("mail", "电子邮件", email);
+            if git {
+                d.heading("Git");
+                let accounts = choices.iter().map(String::as_str).collect::<Vec<_>>();
+                d.choose("account", "HTTPS 账户", &accounts, row(&accounts, assigned));
+                d.field("template", "提交模板路径", &s.template_path);
+                d.field("signkey", "签名密钥或公钥路径", &s.signing_key);
+                let kinds = ["openpgp", "ssh", "x509"];
+                d.choose("format", "签名格式", &kinds, row(&kinds, &s.signing_format));
+                d.field("allowedSigners", "SSH 签名者文件", &s.allowed_signers);
+                d.tick("signDefault", "默认对该仓库的提交签名", s.sign_commits);
+                let modes = ["simple", "current", "upstream", "matching", "nothing"];
+                d.choose("push", "默认推送方式", &modes, row(&modes, &s.push_default));
+                let endings = ["false", "input", "true"];
+                d.choose(
+                    "autocrlf",
+                    "自动转换换行符",
+                    &["不自动转换", "只在提交时转换为 LF", "检出时 CRLF，提交时 LF"],
+                    row(&endings, &s.autocrlf),
+                );
+                d.note(&format!(
+                    "凭据助手    {}",
+                    if s.credentials_helper.is_empty() { "未指定" } else { &s.credentials_helper }
+                ));
+            }
+            d.note("只写入本仓库设置。全局配置不会更改。");
+        });
+
+        let ai_tab = git.then(|| {
+            let pane = super::art::panel(rect(0., tab_top, w, 500.), p.bar);
+            let mut ai_handler = None;
+            let h = d.pane(pane.clone(), 0., |d| {
+                ai_handler = Some(self.build_ai_form(d, "ai_"));
+            });
+            (pane, h, ai_handler.unwrap())
+        });
+
+        let pane_h = general_h.max(ai_tab.as_ref().map_or(0., |(_, h, _)| *h)).max(260.) + 8.;
+        general.set_frame(rect(0., tab_top, w, pane_h));
+        if let Some((pane, _, _)) = &ai_tab {
+            pane.set_frame(rect(0., tab_top, w, pane_h));
+        }
+
+        let readonly_box = |pane: &Obj, y: f64, h: f64, content: &str, label: &str, code: bool| {
+            let bg = super::art::child(pane, rect(14., y, w - 28., h), p.line, 0);
+            let (_, edit) =
+                editor(&bg, rect(1., 1., bg.w() - 2., h - 2.), content, false, code, p.fg, p.paper);
+            set!(edit,setAccessibilityLabel:&*ns(label));
+        };
+
+        let remotes_pane = super::art::panel(rect(0., tab_top, w, pane_h), p.bar);
+        let remotes_text = if s.remotes.is_empty() {
+            "当前仓库尚未配置远程仓库。".to_string()
+        } else {
+            s.remotes
+                .iter()
+                .map(|(remote_name, url)| {
+                    if let Some(push_urls) = s.push_urls.get(remote_name) {
+                        format!("{remote_name}\t{url}\n\t推送：{}", push_urls.join("  ·  "))
+                    } else {
+                        format!("{remote_name}\t{url}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        d.pane(remotes_pane.clone(), 0., |d| {
+            d.heading("当前远程仓库");
+            readonly_box(
+                &remotes_pane,
+                34.,
+                (pane_h - 76.).max(140.),
+                &remotes_text,
+                "远程仓库列表",
+                true,
+            );
+            d.cursor(pane_h - 32.);
+            d.note("点击下方「管理远程仓库…」可添加、修改地址、重命名或移除远程仓库。");
+        });
+
+        let accounts_pane = super::art::panel(rect(0., tab_top, w, pane_h), p.bar);
+        let accounts_text = if self.cfg.accounts.is_empty() {
+            "尚未配置托管账户。".to_string()
+        } else {
+            self.cfg
+                .accounts
+                .iter()
+                .map(|a| format!("{}  ·  {}  ·  {}", a.provider, a.user, a.server))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        d.pane(accounts_pane.clone(), 0., |d| {
+            d.heading("已配置的托管账户");
+            if git {
+                d.note(&format!(
+                    "本仓库当前 HTTPS 账户：{}",
+                    if assigned.is_empty() { "自动匹配" } else { assigned }
+                ));
+            }
+            let box_y = if git { 62. } else { 34. };
+            readonly_box(
+                &accounts_pane,
+                box_y,
+                (pane_h - box_y - 42.).max(120.),
+                &accounts_text,
+                "托管账户列表",
+                false,
+            );
+            d.cursor(pane_h - 32.);
+            d.note("点击下方「配置托管账户…」可添加账户、更新访问令牌或验证连接。");
+        });
+
+        let info_text = repository_info(&repo, s);
+        let info_pane = super::art::panel(rect(0., tab_top, w, pane_h), p.bar);
+        d.pane(info_pane.clone(), 0., |d| {
+            d.heading("仓库信息");
+            readonly_box(&info_pane, 34., (pane_h - 76.).max(140.), &info_text, "仓库信息", true);
+            d.cursor(pane_h - 32.);
+            d.note("可直接选中内容复制，或点击下方「复制信息」复制到剪贴板。");
+        });
+
+        let config_pane = super::art::panel(rect(0., tab_top, w, pane_h), p.bar);
+        let editor_name =
+            if self.cfg.editor.is_empty() { "系统默认编辑器" } else { &self.cfg.editor };
+        let config_summary = if git {
+            format!(
+                "配置文件\tGit 仓库配置（通过 git rev-parse --git-path config 定位）\n仓库路径\t{}\n外部编辑器\t{editor_name}",
+                root.display()
+            )
+        } else {
+            format!("配置文件\t{}\n外部编辑器\t{editor_name}", root.join(".hg/hgrc").display())
+        };
+        d.pane(config_pane.clone(), 0., |d| {
+            d.heading("仓库配置文件");
+            readonly_box(&config_pane, 34., 110., &config_summary, "配置文件说明", true);
+            d.cursor(154.);
+            d.note("将在外部编辑器中打开本仓库的配置文件，不会修改全局配置。");
+        });
+
+        let mut panes = vec![general, remotes_pane, accounts_pane, info_pane, config_pane];
+        let mut ai_handler = None;
+        if let Some((pane, _, handler)) = ai_tab {
+            panes.push(pane);
+            ai_handler = Some(handler);
+        }
+        for (i, pane) in panes.iter().enumerate() {
+            set!(pane,setHidden:i!=0);
+            host.add(pane);
+        }
+
+        let bottom_y = tab_top + pane_h;
+        super::art::line(&host, 0., bottom_y, w, 1., p.line, 0);
+        d.cursor(bottom_y);
+        d.position_actions(
+            rect(w - 242., bottom_y + 10., 130., 28.),
+            rect(w - 105., bottom_y + 10., 91., 28.),
+        );
+
+        let initial_title = accept_titles[0];
+        let tabs_ref = tabs.clone();
+        let host_ref = host.clone();
+        d.on_change(move |event| {
+            if event == "action" {
+                let selected = tabs_ref.picked().min(panes.len() - 1);
+                for (i, pane) in panes.iter().enumerate() {
+                    set!(pane,setHidden:i!=selected);
+                }
+                Dialog::accept_title(&host_ref, accept_titles[selected]);
+            } else if let Some(handler) = &ai_handler {
+                handler(event);
+            }
+        });
+
+        if !d.run("仓库设置", initial_title) {
             return Ok(());
         }
         match d.idx("action") {
             1 => return self.sync_action("remotes"),
             2 => return self.services("accounts"),
-            3 => return self.preferences("repoInfo", ""),
+            3 => {
+                clip(&info_text);
+                self.notify("已复制仓库信息");
+                return Ok(());
+            }
+            5 if git => return self.save_ai_form(&d, "ai_"),
             4 => {
                 if !git {
                     return super::browser::open_with(&root.join(".hg/hgrc"), &self.cfg.editor, false);

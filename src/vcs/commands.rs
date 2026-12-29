@@ -41,7 +41,7 @@ pub fn push(remote: &str, branches: &[PushBranch], tags: bool, force: Force) -> 
     if branches.is_empty() && !tags {
         return Err("请至少选择一个分支或推送所有标签".into());
     }
-    let mut cmd = Job::git(["push", "--porcelain"]);
+    let mut cmd = Job::git(["push", "--porcelain", "--progress"]);
     if tags {
         cmd = cmd.arg("--tags")
     }
@@ -82,7 +82,7 @@ pub fn fetch_or_pull(
     tags: usize,
     recursive: bool,
 ) -> Result<Job> {
-    let mut j = Job::git([if pull.is_some() { "pull" } else { "fetch" }]);
+    let mut j = Job::git([if pull.is_some() { "pull" } else { "fetch" }, "--progress"]);
     if prune {
         j = j.arg("--prune")
     }
