@@ -1,6 +1,6 @@
 # Gitaa
 
-Apple Silicon Mac 上的原生 Git 和 Mercurial 客户端。界面依据 Windows 版 Sourcetree 的仓库标签、工具栏、侧栏、提交图和差异面板设计。保留 macOS 窗框、菜单、输入法和快捷键，默认使用简体中文。Gitaa 使用自己的图标、应用标识、设置和钥匙串服务，可以和 Sourcetree 同时使用。
+Apple Silicon Mac 上的原生 Git 和 Mercurial 客户端。在同一窗口中切换仓库、查看提交图和比较文件差异。采用 macOS 原生窗框、菜单、输入法和快捷键，默认使用简体中文。Gitaa 使用自己的图标、应用标识、设置和钥匙串服务，可以和 Sourcetree 同时使用。
 
 ## 打开应用
 
@@ -25,7 +25,7 @@ open -a "$PWD/dist/Gitaa.app" "$demo/work"
 
 ## 设置与更新
 
-按 `⌘,` 或点击仓库工具栏右侧的「设置」，可以集中配置通用、文件与历史、差异与合并、外部工具、Git 与服务。需要修改当前仓库的身份或远程时，可直接用「仓库 → 仓库设置」。各项的快捷入口、保存范围及后续设计见[集中式设置设计](docs/settings.md)。
+按 `⌘,` 或点击仓库工具栏右侧的「设置」，可以集中配置通用、文件与历史、差异与合并、外部工具、Git 与服务。需要修改当前仓库的身份或远程时，可直接用「仓库 → 仓库设置」。[集中式设置设计](docs/settings.md)区分了[下一版提案](docs/settings.md#下一版设置中心提案)与[本版入口和保存范围](docs/settings.md#从任务找入口)。
 
 差异面板的「•••」会显示当前外部比较工具。可从此处或「设置 → 差异与合并」选择 FileMerge（默认使用 `opendiff`）、Visual Studio Code、Beyond Compare、Meld、KDiff3、P4Merge、自定义 Git difftool 名称或可执行文件。自定义程序按顺序接收旧、新两个文件路径。Git 合并工具单独配置。
 
@@ -76,10 +76,10 @@ scripts/package.sh
 
 `scripts/package.sh` 构建 arm64 Release，生成图标、校验 Info.plist、签名并压缩。再解压到新的目录，逐文件比较，检查签名、动态链接、架构、体积和代码占比。`dist/report.json` 含各文件字节数、代码行数及二进制和 ZIP 的 SHA-256。Tokei 统计 `src` 中剔除 `#[cfg(test)]` 适配代码的 Rust 源文件，并将打包脚本、图标生成器和门槛校验脚本计入分母。签名应用包超过 17,342,401 字节或 Rust 占比低于 60% 会使打包失败。基准为本机 Sourcetree 4.2.21 的 173,424,012 字节，按两者应用包内普通文件的逻辑字节数求和。
 
-`tests/check.py` 默认只使用本地资源，缺少依赖的可选测试会明确记为跳过。参阅[验收记录与复现方法](docs/verification.md)运行完整回归，了解截图测量范围和需要真实账户的验证项目。
+`tests/check.py` 默认只使用本地资源，缺少依赖的可选测试会明确记为跳过。参阅[验收记录与复现方法](docs/verification.md)运行完整回归，了解 macOS 交互检查、签名包启动和需要真实账户的验证项目。
 
 完整交付目录还包含 `dist/Gitaa-source.zip`、`dist/Gitaa-verification.zip`、`dist/external.json` 和 `dist/checksums.sha256`。使用 `(cd dist && shasum -a 256 -c checksums.sha256)` 校验归档。
 
 ## 核心代码
 
-`src/ui` 包含 AppKit 生命周期、原生表格、分割视图、提交图、仓库工作区、操作弹窗、网络服务和钥匙串接口。`src/vcs` 处理 Git、Mercurial 数据解析和差异操作。`src/runner.rs` 管理进程、参数、取消和流式导出。`src/network.rs` 处理仅对本应用生效的代理和证书设置。`src/config.rs` 负责偏好与会话持久化。Swift 用于打包时生成图标和测试时读取截图，均不作为运行时依赖。
+`src/ui` 包含 AppKit 生命周期、原生表格、分割视图、提交图、仓库工作区、操作弹窗、网络服务和钥匙串接口。`src/vcs` 处理 Git、Mercurial 数据解析和差异操作。`src/runner.rs` 管理进程、参数、取消和流式导出。`src/network.rs` 处理仅对本应用生效的代理和证书设置。`src/config.rs` 负责偏好与会话持久化。Swift 用于生成图标，应用运行时无需安装 Swift 工具链。

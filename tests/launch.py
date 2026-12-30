@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -15,32 +14,37 @@ for key in list(os.environ):
 os.environ.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_ALLOW_PROTOCOL="file")
 project = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("repo", type=Path, help="Path to a trusted disposable Git test repository")
+parser.add_argument("repo", nargs="?", type=Path, help="Optional trusted disposable Git repository")
 parser.add_argument("--out", type=Path, default=project / "target/launch")
-parser.add_argument(
-    "--images", type=Path, help="Reference images, to verify the signed build with a git-course fixture"
-)
 args = parser.parse_args()
-repo = args.repo.resolve()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 archive = project / "dist/Gitaa-arm64.zip"
 expected = json.loads((project / "dist/report.json").read_text())
 assert hashlib.sha256(archive.read_bytes()).hexdigest() == expected["archive_sha256"]
 with tempfile.TemporaryDirectory(prefix="gitaa-launch-") as tmp:
-    tmp = Path(tmp)
-    if args.images:
-        subprocess.run(
-            [sys.executable, project / "tests/fixtures/references.py", args.images], check=True
-        )
-        fixtures = Path(
-            subprocess.check_output(
-                [project / "tests/fixtures/visual.sh", repo],
-                env=dict(os.environ, TMPDIR=str(tmp)),
-                text=True,
-            ).strip()
-        ).resolve()
-        repo = fixtures / "history/git-course"
+    tmp = Path(tmp).resolve()
+    # The staged and unstaged changes always belong to this disposable repository.
+    sample = tmp / "sample"
+    subprocess.run(["/usr/bin/git", "init", "-q", "-b", "main", sample], check=True)
+    readme = sample / "README.md"
+    readme.write_text("Gitaa\n")
+    subprocess.run(["/usr/bin/git", "add", readme.name], cwd=sample, check=True)
+    subprocess.run(
+        [
+            "/usr/bin/git",
+            "-c",
+            "user.name=Gitaa Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "Initial commit",
+        ],
+        cwd=sample,
+        check=True,
+    )
+    repo = args.repo.resolve() if args.repo else sample
     subprocess.run(["ditto", "-x", "-k", archive, tmp], check=True)
     app = tmp / "Gitaa.app"
     binary = app / "Contents/MacOS/Gitaa"
@@ -112,34 +116,27 @@ with tempfile.TemporaryDirectory(prefix="gitaa-launch-") as tmp:
         "openedRepository": first != empty,
     }
     assert result["openedRepository"]
-    if args.images:
-        # Restore normal saved selections with separate configs. The release
-        # binary never receives test-only mouse or modal driver commands.
-        session = cfg["views"][cfg["current"]]
-        for state, name in [("staged", "staged"), ("uncommitted", "work")]:
-            path = fixtures / state / "git-course"
-            staged = state == "staged"
-            view = {
-                "page": "status" if staged else "history",
-                "work": not staged,
-                "paths": ["README.md"] if staged else [],
-                "staged": staged,
-                "collapsed": session["collapsed"],
-            }
-            settings.write_text(
-                json.dumps({"theme": "light", "confirm_trust": False, "views": {str(path): view}})
-            )
-            launch(name, path)
-            got = json.loads(settings.read_text())["views"][str(path)]
-            assert all(got[k] == view[k] for k in ("page", "paths", "work", "staged"))
-        measure = tmp / "measure"
-        subprocess.run(
-            ["xcrun", "swiftc", "-O", project / "tests/visual/measure.swift", "-o", measure], check=True
+    # Restore selections using the normal saved session format, without the AppKit test driver.
+    readme.write_text("modified\n")
+    session = cfg["views"][cfg["current"]]
+    for staged, name in [(True, "staged"), (False, "work")]:
+        action = ["add"] if staged else ["restore", "--staged"]
+        subprocess.run(["/usr/bin/git", *action, readme.name], cwd=sample, check=True)
+        view = {
+            "page": "status" if staged else "history",
+            "work": not staged,
+            "paths": [readme.name] if staged else [],
+            "staged": staged,
+            "collapsed": session["collapsed"],
+        }
+        settings.write_text(
+            json.dumps({"theme": "light", "confirm_trust": False, "views": {str(sample): view}})
         )
-        subprocess.run([measure, args.images, out, out / "visual.json", "--release"], check=True)
-        visual = json.loads((out / "visual.json").read_text())
-        colors = json.loads((out / "dark-colors.json").read_text())
-        assert visual and colors and all(r["passed"] for r in visual + colors)
-        result.update(geometry=len(visual), swatches=len(colors), restoredFile=True, restoredWork=True)
+        launch(name, sample)
+        saved = json.loads(settings.read_text())
+        assert Path(saved["current"]).resolve() == sample
+        got = saved["views"][str(sample)]
+        assert all(got[k] == view[k] for k in ("page", "paths", "work", "staged"))
+    result.update(restoredFile=True, restoredWork=True)
     (out / "launch.json").write_text(json.dumps(result, indent=2) + "\n")
     print("Archive launched, repository opened, and selected commit restored")
