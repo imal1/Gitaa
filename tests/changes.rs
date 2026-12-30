@@ -1054,8 +1054,7 @@ fn account_credential_config_is_scoped_and_preserves_host_helpers() {
         user: "dev".into(),
         ..Default::default()
     };
-    let mut cfg = Config::default();
-    cfg.accounts = vec![github.clone(), subpath];
+    let mut cfg = Config { accounts: vec![github.clone(), subpath], ..Config::default() };
 
     let fill = |runner: &Runner, url: &str| {
         runner.execute(
