@@ -970,6 +970,7 @@ def grouped_settings_and_shortcuts():
     assert saved["bookmark_sort"] == 1 and saved["splits"]["hide-sidebar"] == 1
     assert saved["file_double_click"] == "open"
     assert saved["network"]["mode"].lower() == "direct"
+    other = init("settings-other")
     run(
         "settings-reopen",
         p,
@@ -982,6 +983,18 @@ def grouped_settings_and_shortcuts():
                      "expect": {"diffChoice": 1, "diffMode": 1, "wrap": True, "merge": "legacy"}},
                 ],
                 "capture": "diff-dark",
+                "cancel": True,
+            }),
+            "open_path:" + str(other),
+            act("settings", {
+                "title": title,
+                "interactions": [{"expect": {"fileFilter": 0, "fileSort": 0, "diffMode": 1}}],
+                "cancel": True,
+            }),
+            "open_path:" + str(p),
+            act("settings", {
+                "title": title,
+                "interactions": [{"expect": {"fileFilter": 6, "fileSort": 2, "diffMode": 1}}],
                 "cancel": True,
             }),
         ],
@@ -1100,14 +1113,19 @@ def mercurial_external_diff():
     (p / "中文 空格.md").write_text("before\n")
     subprocess.run([hg, "commit", "-A", "-m", "initial"], cwd=p, env=env, check=True)
     (p / "中文 空格.md").write_text("after\n")
+    subprocess.run([hg, "commit", "-m", "changed"], cwd=p, env=env, check=True)
+    (p / "中文 空格.md").write_text("work\n")
     run(
         "hg-diff",
         p,
-        ["status", select("pending", 0), "externalDiff"],
+        [
+            "status", select("pending", 0), "externalDiff",
+            "history", select("log", 1), select("revisionFiles", 0), "externalDiff",
+        ],
         settings={"diff_tool": str(tool)},
         extra_env={"GITAA_COMPARE_LOG": str(logfile)},
     )
-    assert logfile.read_text() == "<before\n|after\n>"
+    assert logfile.read_text() == "<after\n|work\n><before\n|after\n>"
 
 
 @test
@@ -2506,7 +2524,16 @@ def double_click_branch_checkout():
             {"nav": "remote"},
             {
                 **remote,
-                "dialogs": [{"title": "检出远程分支「origin/feature/remote」", "cancel": True}],
+                "dialogs": [
+                    {
+                        "title": "检出远程分支「origin/feature/remote」",
+                        "interactions": [
+                            {"set": {"ref": 0}, "event": "checkout",
+                             "expect": {"tracking": False, "local": ""}},
+                        ],
+                        "cancel": True,
+                    }
+                ],
             },
             show("cancel-remote"),
             {
@@ -2514,6 +2541,7 @@ def double_click_branch_checkout():
                 "dialogs": [
                     {
                         "title": "检出远程分支",
+                        "capture": "remote-confirmation",
                         "interactions": [{"expect": {"local": "feature/remote", "tracking": True}}],
                     }
                 ],

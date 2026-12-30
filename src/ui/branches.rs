@@ -971,6 +971,11 @@ impl App {
                 if id == "checkout" {
                     let idx = pick.picked();
                     let name = defaults.get(idx).and_then(Option::as_deref);
+                    let window: Option<Obj> = send!(pick, window);
+                    let target: Option<Str> = send!(pick, titleOfSelectedItem);
+                    if let (Some(window), Some(target)) = (window, target) {
+                        set!(window,setTitle:&*ns(&format!("检出 · {target}")));
+                    }
                     revision.enable(idx == 0);
                     tracking.enable(name.is_some());
                     set!(tracking,setState:isize::from(name.is_some()));

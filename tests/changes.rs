@@ -117,6 +117,38 @@ fn split_diff_pairs_only_adjacent_changes_and_preserves_line_numbers() {
 }
 
 #[test]
+fn split_replacements_across_hunks_preserve_final_newline_state() {
+    let f = Fixture::new();
+    let path = f.0.join("f");
+    let before = "a\nb\n0\n1\n2\n3\n4\n5\ny\nz";
+    let after = "A\nB\n0\n1\n2\n3\n4\n5\nY\nZ";
+    fs::write(&path, before).unwrap();
+    f.git(&["add", "f"]);
+    f.git(&["commit", "-qm", "initial"]);
+    fs::write(&path, after).unwrap();
+    let patch = f.patch(&["diff", "-U1"]);
+    let rows = patch.display_rows(true);
+    let choice = rows
+        .iter()
+        .filter(|row| row.old.is_some_and(|i| matches!(patch.text(i).as_str(), "-a" | "-z")))
+        .flat_map(|row| row.indices())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(choice.len(), 4);
+    let apply = |mode: Apply| {
+        f.run(mode.command(patch.select_for_view(&choice, mode, true).unwrap()));
+    };
+    let index = || f.runner().bytes(Job::git(["show", ":f"])).unwrap();
+    apply(Apply::Stage);
+    assert_eq!(index(), b"A\nb\n0\n1\n2\n3\n4\n5\ny\nZ");
+    f.git(&["add", "f"]);
+    apply(Apply::Unstage);
+    assert_eq!(index(), b"a\nB\n0\n1\n2\n3\n4\n5\nY\nz");
+    assert_eq!(fs::read_to_string(&path).unwrap(), after);
+    apply(Apply::Discard);
+    assert_eq!(fs::read(&path).unwrap(), index());
+}
+
+#[test]
 fn split_diff_partial_stage_unstage_discard_keep_other_pairs_in_place() {
     for (before, after) in [("abc", "WXYZ"), ("abcd", "XYZ")] {
         let f = Fixture::new();
