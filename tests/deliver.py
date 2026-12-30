@@ -57,6 +57,8 @@ tests = load(args.checks / "tests.json")
 require(tests and all(t["status"] == "passed" for t in tests), "Incomplete tests")
 required_ui = {
     "history_and_diff",
+    "horizontal_scroll_keeps_diff_columns_pinned",
+    "fluid_staging_preserves_dragged_divider",
     "local_repository_views",
     "batch_branches_and_remote_lease",
     "git_flow_and_lfs",
