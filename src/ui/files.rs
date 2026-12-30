@@ -13,6 +13,17 @@ use gitaa::vcs::{
 use objc2::{class, msg_send, runtime::AnyObject};
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
+pub(super) const STATUS_FILTERS: [&str; 7] = [
+    "待处理文件，按状态排序",
+    "已修改和已跟踪文件",
+    "仅未跟踪文件",
+    "仅冲突文件",
+    "仅已忽略文件",
+    "仅已暂存文件",
+    "所有文件（含未修改）",
+];
+pub(super) const FILE_SORTS: [&str; 3] = ["按文件状态排序", "按路径排序", "按扩展名排序"];
+
 fn toolbar_symbol(parent: &Obj, frame: Rect, icon: &str, title: &str, cmd: &str) -> Obj {
     let b = button(parent, frame, title, cmd);
     let image: Option<Obj> = unsafe {
@@ -321,24 +332,12 @@ impl App {
         let p = self.pal;
         let h = bar.h();
         let cy = ((h - 24.) / 2.).round();
-        let choices = if work {
-            vec![
-                "待处理文件，按状态排序",
-                "已修改和已跟踪文件",
-                "仅未跟踪文件",
-                "仅冲突文件",
-                "仅已忽略文件",
-                "仅已暂存文件",
-                "所有文件（含未修改）",
-            ]
-        } else {
-            vec!["按文件状态排序", "按路径排序", "按扩展名排序"]
-        };
+        let choices: &[&str] = if work { &STATUS_FILTERS } else { &FILE_SORTS };
         let picker_w = if work { 198. } else { 128. };
         let picker = popup(
             bar,
             rect(8., cy, picker_w, 24.),
-            &choices,
+            choices,
             if work { self.s.file_filter } else { self.s.sort },
             if work { "statusFilter" } else { "sort" },
         );

@@ -868,6 +868,249 @@ def mercurial_workflow():
 
 
 @test
+def grouped_settings_and_shortcuts():
+    p = init("grouped-settings")
+    shared = "grouped-settings"
+    title = "Gitaa 设置"
+
+    def tab(number, capture):
+        return {
+            "title": title,
+            "interactions": [{"set": {"section": number}, "event": "section"}],
+            "capture": capture,
+            "cancel": True,
+        }
+
+    run(
+        "settings-home",
+        None,
+        [
+            act("settings", tab(4, "services")),
+            act("settings:diff", {
+                "title": title,
+                "interactions": [{"expect": {"section": 2, "diffChoice": 0, "diffMode": 0}}],
+                "capture": "diff-settings",
+                "cancel": True,
+            }),
+            act("tools", {
+                "title": "外部工具",
+                "interactions": [
+                    {"expect": {"section": 3}},
+                    {"event": "goDiff", "expect": {"section": 2}},
+                ],
+                "cancel": True,
+            }),
+            act("settings", panel(title, theme=2, bookmarkSort=2, font="8"), error="字号"),
+            act("settings", panel(title, theme=2, diffChoice=6, diff="bad --arg"), error="请勿输入命令"),
+            act("settings", panel(title, diffChoice=6, diff="/nonexistent/gitaa"), error="路径无效"),
+            act("settings", {
+                "title": title,
+                "interactions": [{"expect": {"theme": 1, "bookmarkSort": 0, "diffChoice": 0}}],
+                "cancel": True,
+            }),
+        ],
+        config=shared,
+        settings={"skipped_version": "0.1.0", "merge_tool": "legacy", "check_updates": False},
+    )
+    run(
+        "settings-tabs",
+        p,
+        [
+            {
+                "press": "settings",
+                "dialogs": [
+                    {"title": title, "interactions": [{"event": "repoSettings"}], "cancel": True},
+                    {"title": "仓库设置", "cancel": True},
+                ],
+            },
+            act("settings", tab(1, "files")),
+            act("settings", tab(4, "services")),
+            act(
+                "settings",
+                {
+                    "title": title,
+                    "interactions": [
+                        {"set": {"section": 4, "fetch": "11", "theme": 2}, "event": "section"},
+                        {"event": "networkSettings"},
+                    ],
+                    "cancel": True,
+                },
+                panel("网络设置", mode=2),
+                {
+                    "title": title,
+                    "interactions": [
+                        {"expect": {"fetch": "11", "theme": 2, "section": 4}},
+                        {"event": "columnSettings"},
+                    ],
+                    "cancel": True,
+                },
+                {"title": "历史记录列宽", "cancel": True},
+                {
+                    "title": title,
+                    "interactions": [
+                        {"expect": {"fetch": "11", "theme": 2, "section": 4}},
+                        {"set": {"section": 1}, "event": "section"},
+                        {"set": {"fileSort": 2, "fileFilter": 6, "bookmarkSort": 1,
+                                 "resetSkip": True, "sidebar": False, "double": 1}},
+                        {"set": {"section": 2}, "event": "section"},
+                        {"set": {"diffChoice": 1, "diffMode": 1, "ghUpdates": False, "wrap": True},
+                         "event": "diffChoice"},
+                    ],
+                },
+            ),
+            act("settings:diff", dict(panel(title, diffChoice=5, theme=1), cancel=True)),
+        ],
+        config=shared,
+    )
+    saved = json.loads((root / ("config-" + shared) / "settings.json").read_text())
+    assert saved["auto_fetch_minutes"] == 11 and saved["theme"] == "dark"
+    assert saved["diff_tool"] == "vscode" and saved["merge_tool"] == "legacy"
+    assert saved["side_by_side"] and saved["wrap_diff"] and not saved["use_gh_updates"]
+    assert not saved["skipped_version"] and not saved["check_updates"]
+    assert saved["bookmark_sort"] == 1 and saved["splits"]["hide-sidebar"] == 1
+    assert saved["file_double_click"] == "open"
+    assert saved["network"]["mode"].lower() == "direct"
+    run(
+        "settings-reopen",
+        p,
+        [
+            act("settings", {
+                "title": title,
+                "interactions": [
+                    {"expect": {"fileFilter": 6, "fileSort": 2, "theme": 2, "sidebar": False}},
+                    {"set": {"section": 2}, "event": "section",
+                     "expect": {"diffChoice": 1, "diffMode": 1, "wrap": True, "merge": "legacy"}},
+                ],
+                "capture": "diff-dark",
+                "cancel": True,
+            }),
+        ],
+        config=shared,
+    )
+
+
+def diff_recorder(name):
+    # Include characters that would break an unquoted shell command.
+    tool = root / ("外部 比较 ' & $ " + name)
+    tool.write_text(
+        "#!/bin/sh\nset -eu\n"
+        'test "$#" -eq 2\n'
+        '{ printf "<"; cat "$1"; printf "|"; cat "$2"; printf ">"; } >> "$GITAA_COMPARE_LOG"\n'
+    )
+    tool.chmod(0o700)
+    return tool
+
+
+@test
+def configured_external_diff():
+    p = init("external-diff")
+    tool = diff_recorder("Git")
+    logfile = root / "git-diffs"
+    original = (p / "README.md").read_text()
+    (p / "README.md").write_text("second\n")
+    commit(p, "second")
+    (p / "README.md").write_text("index\n")
+    git(p, "add", "README.md")
+    (p / "README.md").write_text("work\n")
+    before = git(p, "status", "--porcelain")
+    run(
+        "external-diff",
+        p,
+        [
+            act("settings:diff", {
+                "title": "Gitaa 设置",
+                "interactions": [
+                    {"set": {"diffChoice": 6}, "event": "diffChoice"},
+                    {"event": "pickDiffTool", "expect": {"diff": str(tool)}},
+                ],
+                "capture": "custom-diff",
+            }, {"title": "选择差异工具", "path": str(tool)}),
+            "status",
+            select("pending", 0),
+            "externalDiff",
+            select("staged", 0),
+            "externalDiff",
+            "history",
+            select("log", 1),
+            select("revisionFiles", 0),
+            "externalDiff",
+            select("log", 2),
+            select("revisionFiles", 0),
+            "externalDiff",
+        ],
+        extra_env={"GITAA_COMPARE_LOG": str(logfile)},
+    )
+    assert logfile.read_text() == f"<index\n|work\n><second\n|index\n><{original}|second\n><|{original}>"
+    assert git(p, "status", "--porcelain") == before
+    assert (p / "README.md").read_text() == "work\n" and git(p, "show", ":README.md") == "index"
+    tool.write_text("#!/bin/sh\nexit 7\n")
+    run(
+        "failed-diff",
+        p,
+        ["status", select("pending", 0), act("externalDiff", error="检查外部差异工具")],
+        config="external-diff",
+    )
+    tool.unlink()
+    run(
+        "missing-diff",
+        p,
+        ["status", select("pending", 0), act("externalDiff", error="找不到外部差异工具")],
+        config="external-diff",
+    )
+
+
+@test
+def legacy_named_and_untracked_diff():
+    p = init("named-diff")
+    tool = diff_recorder("named")
+    logfile = root / "named-diffs"
+    git(p, "config", "difftool.example.cmd", '"$GITAA_TEST_VIEWER" "$LOCAL" "$REMOTE"')
+    (p / "new & $file").write_text("untracked\n")
+    run(
+        "named-diff",
+        p,
+        [
+            act("settings", {
+                "title": "Gitaa 设置",
+                "interactions": [{"expect": {"diffChoice": 6, "diff": "example"}}],
+            }),
+            "status",
+            select("pending", 0),
+            "externalDiff",
+            act("settings:diff", panel("设置", diffChoice=0)),
+        ],
+        settings={"diff_tool": "example"},
+        extra_env={"GITAA_COMPARE_LOG": str(logfile), "GITAA_TEST_VIEWER": str(tool)},
+    )
+    assert logfile.read_text() == "<|untracked\n>"
+    saved = json.loads((root / "config-named-diff" / "settings.json").read_text())
+    assert saved["diff_tool"] == ""
+    assert not git(p, "diff", "--cached", "--name-only")
+
+
+@test
+def mercurial_external_diff():
+    if not env.get("GITAA_TEST_HG"):
+        raise Skip("需要 Mercurial")
+    p = root / "hg-diff"
+    tool = diff_recorder("Hg")
+    logfile = root / "hg-diffs"
+    hg = env["GITAA_TEST_HG"]
+    subprocess.run([hg, "init", p], env=env, check=True)
+    (p / "中文 空格.md").write_text("before\n")
+    subprocess.run([hg, "commit", "-A", "-m", "initial"], cwd=p, env=env, check=True)
+    (p / "中文 空格.md").write_text("after\n")
+    run(
+        "hg-diff",
+        p,
+        ["status", select("pending", 0), "externalDiff"],
+        settings={"diff_tool": str(tool)},
+        extra_env={"GITAA_COMPARE_LOG": str(logfile)},
+    )
+    assert logfile.read_text() == "<before\n|after\n>"
+
+
+@test
 def repository_settings_and_custom_action():
     p = init("settings")
     template = root / "template.txt"

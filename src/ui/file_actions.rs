@@ -375,32 +375,16 @@ impl App {
                 self.guarded_changes("解决冲突", jobs)
             }
             "externalDiff" => {
-                let f = self.file()?;
-                let mut j = if git {
-                    let tool =
-                        if self.cfg.diff_tool.is_empty() { "opendiff" } else { &self.cfg.diff_tool };
-                    Job::git([
-                        "--literal-pathspecs",
-                        "difftool",
-                        "--no-prompt",
-                        &format!("--tool={tool}"),
-                    ])
-                } else {
-                    Job::hg(["--config", "extensions.extdiff=", "extdiff", "--program", "opendiff"])
-                };
-                j = match &self.s.source {
-                    Source::Index if git => j.arg("--cached"),
-                    Source::Revision { base, oid } if git => {
-                        if base.is_empty() {
-                            j.arg(oid)
-                        } else {
-                            j.args([base, oid])
-                        }
-                    }
-                    Source::Revision { oid, .. } => j.args(["--change", oid]),
-                    _ => j,
-                };
-                self.write("外部比较", vec![j.arg("--").arg(f.path)])
+                let file = self.file()?;
+                let source = self.s.source.clone();
+                let label = super::preferences::diff_label(&self.cfg.diff_tool);
+                self.tasks.submit(Slot::Write, "外部比较", self.runner(), move |r| {
+                    super::preferences::check_diff_program(&r.config, git)?;
+                    let job = gitaa::vcs::commands::external_diff(r, git, &file, &source)?;
+                    super::tasks::sequence(r, vec![job])
+                        .map(Payload::Written)
+                        .map_err(|err| format!("无法使用 {label} 比较文件。请在「设置 → 差异与合并」检查外部差异工具。\n{err}"))
+                })
             }
             "openVersion" | "quick" => {
                 use gitaa::vcs::content::PreviewFile;

@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const TOOLS: [(&str, &str, &str, &str); 8] = [
+const TOOLS: [(&str, &str, &str, &str); 9] = [
     ("git", "Git", "--version", "https://git-scm.com/downloads/mac"),
     ("hg", "Mercurial", "--version", "https://www.mercurial-scm.org/downloads"),
     ("git-lfs", "Git LFS", "version", "https://git-lfs.com/"),
@@ -25,7 +25,102 @@ const TOOLS: [(&str, &str, &str, &str); 8] = [
     ("gpg", "GnuPG", "--version", "https://gnupg.org/download/"),
     ("ssh", "SSH", "-V", "https://www.openssh.com/"),
     ("git-subtree", "Git Subtree", "-h", "https://git-scm.com/downloads/mac"),
+    ("gh", "GitHub CLI", "--version", "https://cli.github.com/"),
 ];
+
+const DIFF_PRESETS: [(&str, &str); 6] = [
+    ("opendiff", "FileMerge（opendiff，默认）"),
+    ("vscode", "Visual Studio Code（code）"),
+    ("bc", "Beyond Compare（bcomp）"),
+    ("meld", "Meld（meld）"),
+    ("kdiff3", "KDiff3（kdiff3）"),
+    ("p4merge", "P4Merge（p4merge）"),
+];
+
+pub(super) fn diff_label(value: &str) -> String {
+    let name = gitaa::vcs::commands::diff_program(true, value);
+    DIFF_PRESETS
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, label)| label.split('（').next().unwrap_or(label).to_string())
+        .unwrap_or_else(|| {
+            Path::new(name).file_name().unwrap_or_default().to_string_lossy().into_owned()
+        })
+}
+
+fn diff_controls(d: &mut Dialog, cfg: &Config) -> impl Fn(&str) + 'static + use<> {
+    let mut items: Vec<_> = DIFF_PRESETS.iter().map(|(_, label)| *label).collect();
+    let custom = items.len();
+    items.push("自定义工具名或可执行文件…");
+    let value = gitaa::vcs::commands::diff_program(true, &cfg.diff_tool);
+    let selected = DIFF_PRESETS.iter().position(|(key, _)| *key == value).unwrap_or(custom);
+    d.choose("diffChoice", "外部差异工具", &items, selected);
+    d.field("diff", "自定义工具", if selected == custom { value } else { "" });
+    let field = d.control("diff");
+    let menu = d.control("diffChoice");
+    menu.action("dialog.diffChoice");
+    let frame: Rect = send!(field, frame);
+    let x = frame.origin.x;
+    let y = frame.origin.y;
+    let width = frame.size.width;
+    field.set_frame(rect(x, y, width - 82., 26.));
+    set!(field,setPlaceholderString:&*ns("Git 工具名或可执行文件的完整路径"));
+    let pick =
+        button(&d.container(), rect(x + width - 78., y, 79., 26.), "选择…", "dialog.pickDiffTool");
+    d.note("可执行文件依次接收旧、新文件路径。Git 工具名使用已有的 difftool 配置。");
+    d.field("merge", "Git 合并工具名称", &cfg.merge_tool);
+    set!(d.control("merge"),setPlaceholderString:&*ns("FileMerge（opendiff）"));
+    let toggle = move |event: &str| {
+        let editing = menu.picked() == custom;
+        field.enable(editing);
+        pick.enable(editing);
+        if editing
+            && event == "pickDiffTool"
+            && let Some(path) = choose_path("选择差异工具", false, false, "")
+        {
+            field.set_value(&path.to_string_lossy());
+        }
+    };
+    toggle("");
+    toggle
+}
+
+fn selected_diff_tool(d: &Dialog, previous: &str) -> Result<String> {
+    if let Some((key, _)) = DIFF_PRESETS.get(d.idx("diffChoice")) {
+        return Ok(if *key == "opendiff" && previous != "opendiff" {
+            String::new()
+        } else {
+            key.to_string()
+        });
+    }
+    let value = d.val("diff");
+    if value == previous && !value.is_empty() {
+        return Ok(value);
+    }
+    if value.contains('/') {
+        let path = expand(&value);
+        if !path.is_absolute() || !binary(&path) {
+            return Err("外部差异工具路径无效，请选择可执行文件。".into());
+        }
+        return Ok(path.display().to_string());
+    }
+    if value.is_empty()
+        || value.starts_with('-')
+        || !value.chars().all(|c| c.is_alphanumeric() || "-._+".contains(c))
+    {
+        return Err("请填写 Git 差异工具名称或可执行文件的完整路径，请勿输入命令或参数。".into());
+    }
+    Ok(value)
+}
+
+pub(super) fn check_diff_program(cfg: &Config, git: bool) -> Result<()> {
+    let file = gitaa::vcs::commands::diff_program(git, &cfg.diff_tool);
+    // Git can resolve a configured name without a same-named executable.
+    if (!git || Path::new(file).is_absolute()) && executable(cfg, file).is_none() {
+        return Err(format!("找不到外部差异工具「{file}」。请在「设置 → 差异与合并」重新选择。"));
+    }
+    Ok(())
+}
 
 fn binary(p: &Path) -> bool {
     p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -81,7 +176,241 @@ fn row(items: &[&str], value: &str) -> usize {
     items.iter().position(|s| *s == value).unwrap_or_default()
 }
 impl App {
+    fn settings_dialog(&mut self, cmd: &str, arg: &str) -> Result<Option<(Dialog, String)>> {
+        use std::{cell::RefCell, rc::Rc};
+        let cfg = &self.cfg;
+        let p = self.pal;
+        let w = 678.;
+        let mut d = Dialog::wide(p, w);
+        let host = d.container();
+        let labels = ["通用", "文件与历史", "差异与合并", "外部工具", "Git 与服务"];
+        let initial = match (cmd, arg) {
+            ("tools", _) => 3,
+            (_, "diff") => 2,
+            _ => 0,
+        };
+        let tabs = new_view!(NSSegmentedControl, rect(14., 12., w - 28., 28.));
+        set!(tabs,setSegmentCount:labels.len() as isize);
+        set!(tabs,setTrackingMode:0usize);
+        set!(tabs,setSegmentDistribution:1isize);
+        for (i, label) in labels.iter().enumerate() {
+            set!(tabs,setLabel:&*ns(label),forSegment:i as isize);
+        }
+        set!(tabs,setSelectedSegment:initial as isize);
+        set!(tabs,setAccessibilityLabel:&*ns("设置类别"));
+        tabs.action("dialog.section");
+        host.add(&tabs);
+        d.at("section".into(), tabs.clone());
+        d.focus(&tabs);
+
+        let top = 52.;
+        let panes = labels.map(|_| super::art::panel(rect(0., top, w, 500.), p.bar));
+        let general = d.pane(panes[0].clone(), 0., |d| {
+            d.heading("外观与仓库");
+            d.choose(
+                "theme",
+                "外观",
+                &["跟随系统", "浅色", "深色"],
+                row(&["system", "light", "dark"], &cfg.theme),
+            );
+            d.choose(
+                "material",
+                "液态玻璃",
+                &["标准", "透亮", "降低透明度"],
+                row(&["standard", "clear", "solid"], &cfg.material),
+            );
+            d.choose(
+                "bookmarkSort",
+                "书签排列",
+                &["按名称排序", "最近使用", "自定义顺序"],
+                cfg.bookmark_sort.min(2),
+            );
+            d.tick("sidebar", "显示仓库侧边栏", !cfg.splits.contains_key("hide-sidebar"));
+            d.tick("open", "完成克隆后打开仓库", cfg.open_after_clone);
+            d.heading("软件更新");
+            d.tick("checkUpdates", "启动时自动检查 GitHub 新版本", cfg.check_updates);
+            d.tick("ghUpdates", "私有发布源需要登录时，使用本机 GitHub CLI（gh）", cfg.use_gh_updates);
+            if !cfg.skipped_version.is_empty() {
+                d.tick("resetSkip", &format!("恢复提醒已跳过的版本 {}", cfg.skipped_version), false);
+            }
+            d.heading("隐私与信任");
+            d.tick("gravatar", "从 Gravatar 获取头像（会发送作者邮箱的 SHA-256 摘要）", cfg.gravatar);
+            d.tick("trust", "首次打开时确认是否信任仓库的配置和钩子", cfg.confirm_trust);
+            d.tick("resetTrust", "清除已保存的信任记录", false);
+        });
+        let files = d.pane(panes[1].clone(), 0., |d| {
+            d.heading("工作区");
+            d.choose(
+                "double",
+                "双击更改的文件",
+                &["暂存或取消暂存", "在编辑器中打开"],
+                usize::from(cfg.file_double_click == "open"),
+            );
+            d.choose(
+                "staging",
+                "暂存视图",
+                &["上下分栏", "单列表，勾选文件", "根据文件数调整分栏高度"],
+                cfg.staging_mode.min(2),
+            );
+            d.tick("tree", "以树状结构显示更改的文件", cfg.tree);
+            d.heading("提交历史与侧边栏");
+            d.tick("remote", "历史中包含远程分支", cfg.remote_branches);
+            d.tick("date", "优先按日期排序", cfg.sort_date);
+            d.tick("showTags", "在提交图中显示标签名称", cfg.show_tag_labels);
+            d.tick("tagOrder", "按版本号降序排列标签", cfg.tags_descending);
+            d.tick("collapsed", "初始时折叠分支列表", cfg.collapse_branches);
+            button(
+                &d.container(),
+                rect(w - 167., 157., 152., 26.),
+                "历史记录列宽…",
+                "dialog.columnSettings",
+            );
+            d.heading("当前仓库");
+            d.choose("fileFilter", "工作区文件筛选", &super::files::STATUS_FILTERS, self.s.file_filter);
+            d.choose("fileSort", "历史文件排序", &super::files::FILE_SORTS, self.s.sort);
+            d.control("fileFilter").enable(self.repo.as_ref().is_some_and(|r| !r.bare));
+            d.control("fileSort").enable(self.repo.is_some());
+            d.note("筛选和排序与文件列表同步，按仓库分别记忆。历史记录列宽单独保存。");
+        });
+        let mut diff_change = None;
+        let diff = d.pane(panes[2].clone(), 0., |d| {
+            d.heading("内置差异视图");
+            d.choose("diffMode", "差异显示", &["统一差异", "左右对照"], usize::from(cfg.side_by_side));
+            d.field("lines", "上下文行数", &cfg.context.to_string());
+            d.field("font", "差异字体大小", &cfg.font_size.to_string());
+            d.tick("spaces", "比较时忽略空白更改", cfg.ignore_spaces);
+            d.tick("whitespace", "标记空格和制表符", cfg.visible_spaces);
+            d.tick("wrap", "长行自动换行", cfg.wrap_diff);
+            d.heading("外部比较与冲突解决");
+            diff_change = Some(diff_controls(d, cfg));
+        });
+        let diff_change = diff_change.unwrap();
+        let tools = d.pane(panes[3].clone(), 0., |d| {
+            d.heading("可执行文件路径");
+            d.note("留空使用系统或 Homebrew 工具。可从访达拖入完整路径。");
+            for (name, title, _, _) in TOOLS {
+                d.field(name, title, cfg.paths.get(name).map_or("", String::as_str));
+            }
+            d.heading("外部应用");
+            d.field("terminal", "终端应用名称", &cfg.terminal);
+            d.field("edit", "默认编辑器", &cfg.editor);
+            set!(d.control("edit"),setPlaceholderString:&*ns("系统默认编辑器"));
+            d.tick("test", "保存后运行工具诊断", cmd == "tools");
+            button(
+                &d.container(),
+                rect(w - 197., 460., 182., 27.),
+                "配置外部差异工具…",
+                "dialog.goDiff",
+            );
+        });
+        let services = d.pane(panes[4].clone(), 0., |d| {
+            d.heading("抓取与提交");
+            d.field("fetch", "自动抓取间隔（分）", &cfg.auto_fetch_minutes.to_string());
+            d.note("设为 0 可关闭自动抓取。只会在当前仓库空闲时抓取。");
+            d.tick("sign", "默认对提交签名", cfg.sign);
+            d.tick("allTags", "默认抓取所有标签", cfg.fetch_tags);
+            d.tick("tags", "默认请求强制更新标签（操作前再次确认）", cfg.force_fetch_tags);
+            d.heading("账户与服务");
+            d.note("这些设置在各自窗口单独保存。返回时保留当前窗口中的修改。");
+            let buttons = |y, items: [(&str, &str); 3]| {
+                let bw = (w - 36.) / 3.;
+                for (i, (title, key)) in items.iter().enumerate() {
+                    let b = button(
+                        &panes[4],
+                        rect(14. + i as f64 * (bw + 4.), y, bw, 28.),
+                        title,
+                        &format!("dialog.{key}"),
+                    );
+                    if matches!(*key, "repoSettings" | "signingKey") {
+                        b.enable(self.enabled(key));
+                    }
+                }
+            };
+            buttons(
+                228.,
+                [("托管账户…", "accounts"), ("网络设置…", "networkSettings"), ("SSH 密钥…", "ssh")],
+            );
+            buttons(
+                264.,
+                [
+                    ("AI 生成…", "aiSettings"),
+                    ("自定义操作…", "custom"),
+                    ("工具安装指南…", "installGuide"),
+                ],
+            );
+            d.cursor(308.);
+            d.heading("保存当前设置后打开");
+            d.note("Git 全局设置影响本机所有仓库。仓库设置和签名密钥仅作用于当前仓库。");
+            buttons(
+                365.,
+                [
+                    ("Git 全局设置…", "globalGit"),
+                    ("仓库设置…", "repoSettings"),
+                    ("签名密钥…", "signingKey"),
+                ],
+            );
+            d.cursor(401.);
+            if let Some(repo) = &self.repo {
+                d.note(&format!("当前仓库    {}", repo.root.display()));
+            } else {
+                d.note("打开仓库后即可配置仓库选项。");
+            }
+        });
+        let height = general.max(files).max(diff).max(tools).max(services) + 7.;
+        for (i, pane) in panes.iter().enumerate() {
+            pane.set_frame(rect(0., top, w, height));
+            set!(pane,setHidden:i!=initial);
+            host.add(pane);
+        }
+        d.cursor(top + height);
+        if self.repo.is_some() {
+            button(
+                &host,
+                rect(14., top + height + 10., 185., 28.),
+                "保存并打开仓库设置…",
+                "dialog.repoSettings",
+            )
+            .enable(self.enabled("repoSettings"));
+        }
+        let handle = Rc::new(move |event: &str| {
+            if event == "goDiff" {
+                set!(tabs,setSelectedSegment:2isize);
+            }
+            if matches!(event, "section" | "goDiff") {
+                let selected = tabs.picked();
+                for (i, pane) in panes.iter().enumerate() {
+                    set!(pane,setHidden:i!=selected);
+                }
+            } else {
+                diff_change(event);
+            }
+        });
+        let title = if cmd == "tools" { "Gitaa 设置 · 外部工具" } else { "Gitaa 设置" };
+        loop {
+            let requested = Rc::new(RefCell::new(String::new()));
+            let action = requested.clone();
+            let handle = handle.clone();
+            d.on_change(move |event| match event {
+                "aiSettings" | "networkSettings" | "accounts" | "ssh" | "custom" | "columnSettings"
+                | "installGuide" | "globalGit" | "repoSettings" | "signingKey" => {
+                    *action.borrow_mut() = event.into();
+                    super::dialog::respond("modal.cancel");
+                }
+                _ => handle(event),
+            });
+            let save = d.run(title, "保存");
+            let command = requested.take();
+            match command.as_str() {
+                "" if !save => return Ok(None),
+                "" | "globalGit" | "repoSettings" | "signingKey" => return Ok(Some((d, command))),
+                "aiSettings" => self.ai_settings()?,
+                _ => self.route(&command)?,
+            }
+        }
+    }
+
     pub fn preferences(&mut self, cmd: &str, arg: &str) -> Result<()> {
+        let follow_up;
         match cmd {
             "signingKey" => {
                 if !self.enabled(cmd) {
@@ -118,74 +447,13 @@ impl App {
                     r.text(global_query()).map(Payload::GlobalGit)
                 });
             }
-            "settings" => {
-                let mut d = Dialog::wide(self.pal, 610.);
-                let cfg = &self.cfg;
-                d.heading("通用");
-                d.choose(
-                    "theme",
-                    "外观",
-                    &["跟随系统", "浅色", "深色"],
-                    row(&["system", "light", "dark"], &cfg.theme),
-                );
-                d.choose(
-                    "material",
-                    "液态玻璃",
-                    &["标准", "透亮", "降低透明度"],
-                    row(&["standard", "clear", "solid"], &cfg.material),
-                );
-                d.choose(
-                    "double",
-                    "双击更改的文件",
-                    &["暂存或取消暂存", "在编辑器中打开"],
-                    usize::from(cfg.file_double_click == "open"),
-                );
-                d.field("fetch", "自动抓取间隔（分）", &cfg.auto_fetch_minutes.to_string());
-                d.note("设为 0 可关闭自动抓取。只会在当前仓库空闲时抓取。");
-                d.tick("open", "完成克隆后打开仓库", cfg.open_after_clone);
-                d.tick("checkUpdates", "启动时自动检查 GitHub 新版本", cfg.check_updates);
-                d.tick(
-                    "ghUpdates",
-                    "私有发布源需要登录时，使用本机 GitHub CLI（gh）",
-                    cfg.use_gh_updates,
-                );
-                d.tick(
-                    "gravatar",
-                    "从 Gravatar 获取头像（会发送作者邮箱的 SHA-256 摘要）",
-                    cfg.gravatar,
-                );
-                d.tick("trust", "首次打开时确认是否信任仓库的配置和钩子", cfg.confirm_trust);
-                d.tick("resetTrust", "清除已保存的信任记录", false);
-                d.heading("差异与历史");
-                d.choose(
-                    "diffMode",
-                    "差异显示",
-                    &["统一差异", "左右对照"],
-                    usize::from(cfg.side_by_side),
-                );
-                d.field("lines", "上下文行数", &cfg.context.to_string());
-                d.field("font", "差异字体大小", &cfg.font_size.to_string());
-                d.tick("spaces", "比较时忽略空白更改", cfg.ignore_spaces);
-                d.tick("whitespace", "标记空格和制表符", cfg.visible_spaces);
-                d.tick("wrap", "长行自动换行", cfg.wrap_diff);
-                d.tick("remote", "历史中包含远程分支", cfg.remote_branches);
-                d.tick("date", "优先按日期排序", cfg.sort_date);
-                d.tick("tree", "以树状结构显示更改的文件", cfg.tree);
-                d.choose(
-                    "staging",
-                    "暂存视图",
-                    &["上下分栏", "单列表，勾选文件", "根据文件数调整分栏高度"],
-                    cfg.staging_mode.min(2),
-                );
-                d.tick("showTags", "在提交图中显示标签名称", cfg.show_tag_labels);
-                d.tick("tagOrder", "按版本号降序排列标签", cfg.tags_descending);
-                d.tick("collapsed", "初始时折叠分支列表", cfg.collapse_branches);
-                d.heading("Git");
-                d.tick("sign", "默认对提交签名", cfg.sign);
-                d.tick("allTags", "默认抓取所有标签", cfg.fetch_tags);
-                d.tick("tags", "默认请求强制更新标签（操作前再次确认）", cfg.force_fetch_tags);
-                if !self.run_settings_with_ai(&mut d)? {
+            "settings" | "tools" => {
+                let Some((d, command)) = self.settings_dialog(cmd, arg)? else {
                     return Ok(());
+                };
+                follow_up = command;
+                if !self.config_valid {
+                    return Err("请先修复设置文件，再修改设置。".into());
                 }
                 let mut cfg = self.cfg.clone();
                 cfg.auto_fetch_minutes =
@@ -209,9 +477,14 @@ impl App {
                 cfg.check_updates = d.on("checkUpdates");
                 cfg.use_gh_updates = d.on("ghUpdates");
                 cfg.gravatar = d.on("gravatar");
-                if cfg.gravatar != self.cfg.gravatar {
-                    self.tasks.retire(Slot::Portrait);
-                    self.portraits = Default::default()
+                cfg.bookmark_sort = d.idx("bookmarkSort");
+                if d.on("sidebar") {
+                    cfg.splits.remove("hide-sidebar");
+                } else {
+                    cfg.splits.insert("hide-sidebar".into(), 1.);
+                }
+                if d.on("resetSkip") {
+                    cfg.skipped_version.clear();
                 }
                 cfg.confirm_trust = d.on("trust");
                 if d.on("resetTrust") {
@@ -234,6 +507,36 @@ impl App {
                 cfg.show_tag_labels = d.on("showTags");
                 cfg.sign = d.on("sign");
                 cfg.force_fetch_tags = d.on("tags");
+                cfg.diff_tool = selected_diff_tool(&d, &cfg.diff_tool)?;
+                cfg.merge_tool = d.val("merge");
+                cfg.terminal = d.required("terminal")?;
+                cfg.editor = d.val("edit");
+                for (name, label, _, _) in TOOLS {
+                    let path = d.val(name);
+                    if path == cfg.paths.get(name).map_or("", String::as_str) {
+                        continue;
+                    }
+                    if path.is_empty() {
+                        cfg.paths.remove(name);
+                    } else {
+                        let p = expand(&path);
+                        if !p.is_absolute() || !binary(&p) {
+                            return Err(format!("{label} 路径无效，必须指向可执行文件。"));
+                        }
+                        cfg.paths.insert(name.into(), p.to_string_lossy().into_owned());
+                    }
+                }
+                cfg.save()?;
+                if cfg.gravatar != self.cfg.gravatar {
+                    self.tasks.retire(Slot::Portrait);
+                    self.portraits = Default::default();
+                }
+                if let Some(repo) = &self.repo {
+                    self.s.sort = d.idx("fileSort");
+                    if !repo.bare {
+                        self.s.file_filter = d.idx("fileFilter");
+                    }
+                }
                 for s in self.sessions.values_mut().chain(std::iter::once(&mut self.s)) {
                     s.query.all_remotes = cfg.remote_branches;
                     s.query.date_order = cfg.sort_date;
@@ -252,6 +555,9 @@ impl App {
                 self.next_fetch = std::time::Instant::now();
                 self.cfg = cfg;
                 self.theme();
+                if d.on("test") && follow_up.is_empty() {
+                    self.diagnose()?
+                }
             }
             "networkSettings" => {
                 use gitaa::network::{Mode, Network};
@@ -305,45 +611,6 @@ impl App {
                 }
                 return Ok(());
             }
-            "tools" => {
-                let mut d = Dialog::wide(self.pal, 650.);
-                d.heading("可执行文件路径");
-                d.note("留空使用系统或 Homebrew 工具。可从访达拖入完整路径。");
-                for (name, title, _, _) in TOOLS {
-                    d.field(name, title, self.cfg.paths.get(name).map_or("", String::as_str));
-                }
-                d.heading("外部应用");
-                d.field("terminal", "终端应用名称", &self.cfg.terminal);
-                d.field("edit", "默认编辑器", &self.cfg.editor);
-                d.field("diff", "Git 差异工具名称", &self.cfg.diff_tool);
-                d.field("merge", "Git 合并工具名称", &self.cfg.merge_tool);
-                d.note("留空时使用默认编辑器和 opendiff。自定义工具名称需与 Git 配置一致。");
-                d.tick("test", "保存后运行诊断", true);
-                if !d.run("外部工具", "保存") {
-                    return Ok(());
-                }
-                let mut paths = self.cfg.paths.clone();
-                for (name, label, _, _) in TOOLS {
-                    let path = d.val(name);
-                    if path.is_empty() {
-                        paths.remove(name);
-                        continue;
-                    }
-                    let p = expand(&path);
-                    if !p.is_absolute() || !binary(&p) {
-                        return Err(format!("{label} 路径无效，必须指向可执行文件。"));
-                    }
-                    paths.insert(name.into(), p.to_string_lossy().into_owned());
-                }
-                self.cfg.paths = paths;
-                self.cfg.terminal = d.required("terminal")?;
-                self.cfg.editor = d.val("edit");
-                self.cfg.diff_tool = d.val("diff");
-                self.cfg.merge_tool = d.val("merge");
-                if d.on("test") {
-                    self.diagnose()?
-                }
-            }
             "installGuide" => {
                 let mut d = Dialog::new(self.pal);
                 d.note("安装后可通过 Gitaa 菜单的“外部工具”指定路径并执行诊断。");
@@ -367,10 +634,12 @@ impl App {
             "run" => return self.run_action(super::commands::index(arg)?),
             _ => return Err("未知设置项".into()),
         }
-        self.save();
         self.needs_redraw = true;
         if self.repo.is_some() {
             self.refresh()?
+        }
+        if !follow_up.is_empty() {
+            self.route(&follow_up)?;
         }
         Ok(())
     }

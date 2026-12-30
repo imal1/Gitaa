@@ -1,5 +1,80 @@
-use crate::{Result, runner::Job};
+use super::repo::{File, Source};
+use crate::{
+    Result,
+    runner::{Job, Runner},
+};
 use std::collections::HashSet;
+
+/// Git accepts a difftool name, while Mercurial extdiff takes a program.
+pub fn diff_program(git: bool, choice: &str) -> &str {
+    match (git, choice) {
+        (_, "") => "opendiff",
+        (false, "vscode") => "code",
+        (false, "bc" | "bc3" | "bc4") => "bcomp",
+        _ => choice,
+    }
+}
+
+/// Preserve Git's configured tool names. For a custom executable, only a fixed
+/// expression reaches git-difftool's shell; the path is a single quoted value.
+pub fn external_diff(r: &Runner, git: bool, file: &File, source: &Source) -> Result<Job> {
+    let tool = diff_program(git, &r.config.diff_tool);
+    if file.whole() {
+        return Err("当前显示的是完整文件，请先选择一项更改。".into());
+    }
+    let untracked = *source == Source::Work && file.untracked();
+    if !git {
+        let vscode = r.config.diff_tool == "vscode";
+        if untracked {
+            let mut direct = Job::new(tool, [] as [&str; 0]);
+            if vscode {
+                direct = direct.args(["--wait", "--diff"]);
+            }
+            return Ok(direct.arg("/dev/null").arg(r.dir.join(&file.path)));
+        }
+        let mut job =
+            Job::hg(["--config", "extensions.extdiff=", "extdiff", "--program", tool]).allow(1);
+        if vscode {
+            job = job.args(["--option=--wait", "--option=--diff"]);
+        }
+        if let Source::Revision { base, oid } = source {
+            job = if base.is_empty() {
+                job.args(["--change", oid])
+            } else {
+                job.args(["--from", base, "--to", oid])
+            };
+        }
+        return Ok(job.arg("--").arg(&file.path));
+    }
+    let mut job = Job::git(["--literal-pathspecs", "difftool", "--no-prompt", "--trust-exit-code"]);
+    if std::path::Path::new(tool).is_absolute() {
+        job = job.arg(r#"--extcmd="$GITAA_DIFF_PROGRAM""#).env("GITAA_DIFF_PROGRAM", tool);
+    } else {
+        job = job.arg(format!("--tool={}", operand(tool)?));
+    }
+    match source {
+        Source::Work if untracked => {
+            return Ok(job.args(["--no-index", "--", "/dev/null"]).arg(&file.path).allow(1));
+        }
+        Source::Work => {}
+        Source::Index => job = job.arg("--cached"),
+        Source::Revision { base, oid } => {
+            // A single revision argument compares against the live worktree.
+            // For a root commit derive the empty tree using this repo's object format.
+            let before = if base.is_empty() {
+                r.text(Job::git(["hash-object", "-t", "tree", "--stdin"]))?
+            } else {
+                base.clone()
+            };
+            job = job.args([operand(&before)?, operand(oid)?]);
+        }
+    }
+    if *source != Source::Work && file.previous.is_some() {
+        Ok(job.args(["--find-renames", "--"]).args(file.paths()))
+    } else {
+        Ok(job.arg("--").arg(&file.path))
+    }
+}
 
 pub fn operand(s: &str) -> Result<&str> {
     let name = s.trim();

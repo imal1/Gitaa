@@ -816,7 +816,7 @@ impl App {
                 x += 56.;
             }
             let right_items = [
-                ("gearshape", "设置", "repoSettings"),
+                ("gearshape", "设置", "settings"),
                 ("folder", "访达", "finder"),
                 ("terminal", "终端", "terminal"),
                 ("globe", "远程", "web"),

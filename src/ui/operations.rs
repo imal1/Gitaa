@@ -184,12 +184,14 @@ impl App {
                 Ok(())
             }
             "fileMenu" => {
+                let tool = super::preferences::diff_label(&self.cfg.diff_tool);
                 self.popup(
                     cmd,
                     &[
                         ("复制路径", "copyPath"),
                         ("在访达中显示", "revealFile"),
-                        ("外部差异工具", "externalDiff"),
+                        (&format!("外部差异工具 · {tool}"), "externalDiff"),
+                        ("配置外部差异工具…", "settings:diff"),
                         ("逐行追溯", "blame"),
                         ("文件历史", "fileLog"),
                         ("创建补丁…", "createPatch"),
@@ -225,6 +227,7 @@ impl App {
                         (if self.cfg.wrap_diff { "✓ 自动换行" } else { "自动换行" }, "wrapDiff"),
                         ("上下文行数…", "diffContext"),
                         ("字体大小…", "diffFont"),
+                        ("差异与合并设置…", "settings:diff"),
                         ("复制所选行", "copyLines"),
                     ],
                 );
