@@ -1,6 +1,46 @@
 # Gitaa 集中式设置设计
 
-**v0.2.4 已有五个设置分区。** 下面的单窗口方案、跨分区搜索和按范围预览仍是提案。查找当前版本的选项，请看[入口清单](#从任务找入口)和[保存与取消](#保存和取消的边界)。
+**Gitaa v0.2.4 的主设置已有五个分区。** Git 全局设置、仓库设置和账户管理仍有各自的窗口。查找现有选项，请看[入口清单](#从任务找入口)和[保存与取消](#保存和取消的边界)。合并窗口、跨分区搜索和按范围预览属于[下一版提案](#下一版设置中心提案)。
+
+## 与 Sourcetree for Mac 的区别
+
+**Gitaa 目前在账户和自定义操作上比 Sourcetree 更分散。** Sourcetree 把两者放在偏好设置的独立分区。Gitaa 从「Git 与服务」进入后，还要另开窗口、分别保存。
+
+**新方案按任务找设置，找到后再选生效范围。** 例如，两个应用目前都要先区分默认邮箱和仓库邮箱，再去不同的地方修改。提案中搜一次「邮箱」就能看到当前值、继承来源和写入位置。文件列表和差异面板保留快捷操作，修改的仍是设置中心里的同一项。
+
+对照依据为 [Sourcetree for Mac 4.2.21（构建 326）](https://www.sourcetreeapp.com/download-archives) 的中英文界面文案及 Atlassian 说明。表中沿用 Sourcetree 的英文分区名。
+
+| 要做的事 | Sourcetree for Mac | Gitaa v0.2.4 已实现 | 设置中心提案（未上线） |
+| --- | --- | --- | --- |
+| 只改一个仓库的提交邮箱 | 在 General 改默认值。在[仓库设置的 Advanced](https://support.atlassian.com/bitbucket-cloud/docs/configure-your-dvcs-username-for-commits/) 取消「使用全局用户设置」后单独填 | 「Git 全局设置」改默认值，「仓库设置 → 常规」改当前仓库 | 「提交与同步」并列显示全局值和仓库值，可预览恢复继承的结果 |
+| 换外部比较工具 | Diff 分开设置比较和合并工具，可填自定义命令与参数 | 从差异「•••」打开「差异与合并」。默认 FileMerge，支持预设、Git 工具名或可执行文件 | 从菜单进入或搜索 `opendiff`，都能直达工具选择框，用临时文本试运行 |
+| 左右对照文本 | [Mac 版发行说明](https://product-downloads.atlassian.com/software/sourcetree/ReleaseNotes/Sourcetree_4.2.21.html)提到二进制文件并排预览。本次未核实到内置的文本左右切换开关 | 差异标题栏可切「统一 / 左右」。工作区、暂存区和历史共用 | 保留就地切换，在「差异与合并」显示同一个选择 |
+| 换托管账户 | 在 [Accounts](https://support.atlassian.com/bitbucket-cloud/docs/add-an-api-token-to-sourcetree-or-another-application/) 管理登录账户 | 「Git 与服务」另开账户窗口。当前仓库的 HTTPS 账户在「仓库设置 → 常规」选择 | 「账户与连接」同时显示账户和关联的远程，授权单独确认 |
+| 选择 Git 程序 | 在 Git 分区切换[内置或系统 Git](https://support.atlassian.com/sourcetree/kb/using-embedded-git-or-system-git-in-sourcetree/) | 「外部工具」使用本机 Git，也能指定路径。没有内置 Git | 「工具与自动化」把程序路径和诊断放在一起 |
+| 管理自定义操作 | 在 [Custom Actions](https://support.atlassian.com/sourcetree/kb/using-git-in-custom-actions/) 编辑，从 Actions 菜单运行 | 从「Git 与服务」或「工具」菜单另开窗口，独立保存 | 在「工具与自动化」管理，保留原菜单入口 |
+| 排查应用更新 | Update 管理自动检查，应用菜单可手动检查 | 「通用」控制启动检查和私有源访问，`gh` 路径另在「外部工具」。检查失败会说明原因 | 从「更新与隐私」直达登录或路径设置，修好后返回重试 |
+
+### 从 Sourcetree 切换时容易混淆的选项
+
+**暂存布局要按操作习惯选。** [Sourcetree 的三种暂存视图](https://product-downloads.atlassian.com/software/sourcetree/ReleaseNotes/Sourcetree_4.2.21.html)和 Gitaa 的三个选项不能逐一对应。下表中的设置都在「文件与历史 → 工作区 → 暂存视图」。
+
+| 在 Sourcetree 习惯的操作 | 在 Gitaa 怎么选 |
+| --- | --- |
+| 分体暂存（Split view staging），在两个列表间拖动文件 | 选「上下分栏」。需要自动分配高度时选「根据文件数调整分栏高度」，文件列表上方简称「自动分栏」 |
+| 灵活暂存（Fluid staging），在一张表里分组查看 | 最接近的是「单列表，勾选文件」。「自动分栏」仍有上下两栏 |
+| 无暂存（No staging），跳过暂存步骤 | 暂无等价模式。单列表中勾选文件会暂存它，取消勾选会撤销暂存 |
+
+**只改仓库邮箱时，直接选「仓库 → 仓库设置 → 常规 → 提交身份」。** 在 Gitaa 里，从主设置跳到仓库设置会先保存应用偏好。比如你刚选了一个新主题，点「保存并打开仓库设置」时，主题也会生效。
+
+**导入书签不会迁移偏好。** 「文件 → 从 Sourcetree 导入…」只添加本地仓库书签，保留书签名和分组。账户、凭据和信任记录需要在 Gitaa 中另行设置。
+
+### Sourcetree 有、Gitaa 尚未提供的开关和字段
+
+以下三项也未列入设置中心提案的验收范围。
+
+- **工作副本干净时是否确认切换分支**可在 Sourcetree 中设置。Gitaa 双击其他本地分支或远程分支时会先确认检出。「双击更改的文件」只管文件操作。
+- **外部比较工具的自定义参数**可在 Sourcetree 的 Diff 中填写。Gitaa 需要额外参数时，可用[命名的 Git 比较工具或包装程序](#用另一个程序比较文件)。
+- **本地文件改动后是否自动刷新**可在 Sourcetree 中单独设置。在 Gitaa 的「Git 与服务」中将自动抓取间隔设为 `0` 只会停止远程抓取，本地改动仍会刷新。
 
 ## 下一版设置中心提案
 
