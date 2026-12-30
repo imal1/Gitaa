@@ -87,6 +87,113 @@ fn separated_hunks_and_no_final_newline() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "Y\na\nb\nc\nd\ne\nf\ng\nh\ni\nJ");
 }
 #[test]
+fn split_diff_pairs_only_adjacent_changes_and_preserves_line_numbers() {
+    let raw = b"--- a/f\n+++ b/f\n@@ -1,4 +1,4 @@\n a\n-b\n-c\n+B\n d\n+e\n@@ -20 +20 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n";
+    let patch = Patch::parse(raw.to_vec(), false);
+    let rows = patch.display_rows(true);
+    let indices: Vec<_> = rows.iter().map(|r| (r.old, r.new)).collect();
+    assert_eq!(
+        indices,
+        [
+            (Some(2), None),
+            (Some(3), Some(3)),
+            (Some(4), Some(6)),
+            (Some(5), None),
+            (Some(7), Some(7)),
+            (None, Some(8)),
+            (Some(9), None),
+            (Some(10), Some(12)),
+            (Some(11), Some(13)),
+        ]
+    );
+    assert_eq!(rows[1].indices().count(), 1);
+    assert_eq!(patch.lines[rows[4].old.unwrap()].old, Some(4));
+    assert_eq!(patch.lines[rows[4].new.unwrap()].new, Some(3));
+    assert_eq!(patch.lines[rows[7].new.unwrap()].new, Some(20));
+    assert_eq!(patch.display_rows(false).len(), 12);
+    let all: BTreeSet<_> = rows.iter().flat_map(|r| r.indices()).collect();
+    assert_eq!(all, (2..14).collect());
+    assert!(Patch::default().display_rows(true).is_empty());
+}
+
+#[test]
+fn split_replacements_across_hunks_preserve_final_newline_state() {
+    let f = Fixture::new();
+    let path = f.0.join("f");
+    let before = "a\nb\n0\n1\n2\n3\n4\n5\ny\nz";
+    let after = "A\nB\n0\n1\n2\n3\n4\n5\nY\nZ";
+    fs::write(&path, before).unwrap();
+    f.git(&["add", "f"]);
+    f.git(&["commit", "-qm", "initial"]);
+    fs::write(&path, after).unwrap();
+    let patch = f.patch(&["diff", "-U1"]);
+    let rows = patch.display_rows(true);
+    let choice = rows
+        .iter()
+        .filter(|row| row.old.is_some_and(|i| matches!(patch.text(i).as_str(), "-a" | "-z")))
+        .flat_map(|row| row.indices())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(choice.len(), 4);
+    let apply = |mode: Apply| {
+        f.run(mode.command(patch.select_for_view(&choice, mode, true).unwrap()));
+    };
+    let index = || f.runner().bytes(Job::git(["show", ":f"])).unwrap();
+    apply(Apply::Stage);
+    assert_eq!(index(), b"A\nb\n0\n1\n2\n3\n4\n5\ny\nZ");
+    f.git(&["add", "f"]);
+    apply(Apply::Unstage);
+    assert_eq!(index(), b"a\nB\n0\n1\n2\n3\n4\n5\nY\nz");
+    assert_eq!(fs::read_to_string(&path).unwrap(), after);
+    apply(Apply::Discard);
+    assert_eq!(fs::read(&path).unwrap(), index());
+}
+
+#[test]
+fn split_diff_partial_stage_unstage_discard_keep_other_pairs_in_place() {
+    for (before, after) in [("abc", "WXYZ"), ("abcd", "XYZ")] {
+        let f = Fixture::new();
+        let path = f.0.join("f");
+        let content = |s: &str| {
+            format!("begin\n{}end\n", s.chars().map(|c| format!("{c}\n")).collect::<String>())
+        };
+        fs::write(&path, content(before)).unwrap();
+        f.git(&["add", "."]);
+        f.git(&["commit", "-qm", "base"]);
+        fs::write(&path, content(after)).unwrap();
+        let patch = f.patch(&["diff"]);
+        let rows = patch.display_rows(true);
+        let replace = |source: &str, target: &str, mask: usize| {
+            let s = (0..4)
+                .filter_map(|i| {
+                    let text = if mask & (1 << i) == 0 { source } else { target };
+                    text.chars().nth(i)
+                })
+                .collect::<String>();
+            content(&s)
+        };
+        for mask in 1..16 {
+            let selected: BTreeSet<_> =
+                (0..4).filter(|i| mask & (1 << i) != 0).flat_map(|i| rows[i + 2].indices()).collect();
+            let apply = |mode: Apply| {
+                let bytes = patch.select_for_view(&selected, mode, true).unwrap();
+                f.run(mode.command(bytes));
+            };
+            f.git(&["reset", "-q", "HEAD", "--", "f"]);
+            apply(Apply::Stage);
+            assert_eq!(f.git(&["show", ":f"]), replace(before, after, mask).trim_end());
+            assert_eq!(fs::read_to_string(&path).unwrap(), content(after));
+            f.git(&["add", "f"]);
+            apply(Apply::Unstage);
+            assert_eq!(f.git(&["show", ":f"]), replace(after, before, mask).trim_end());
+            assert_eq!(fs::read_to_string(&path).unwrap(), content(after));
+            apply(Apply::Discard);
+            assert_eq!(fs::read_to_string(&path).unwrap(), replace(after, before, mask));
+            fs::write(&path, content(after)).unwrap();
+        }
+    }
+}
+
+#[test]
 fn new_file_partial_unstage() {
     let f = Fixture::new();
     fs::write(f.0.join("new"), "a\nb\nc\n").unwrap();
@@ -808,6 +915,61 @@ fn update_release_json_parsing_and_security_filters() {
     // Reject draft releases.
     let draft = serde_json::json!({ "tag_name": "v0.5.0", "draft": true });
     assert!(parse_release(draft.to_string().as_bytes(), None).is_err());
+    let pre = serde_json::json!({ "tag_name": "v0.5.0", "prerelease": true });
+    assert!(parse_release(pre.to_string().as_bytes(), None).is_err());
+}
+
+#[test]
+fn update_private_release_uses_fixed_gh_api_and_respects_opt_out() {
+    use gitaa::update::{check_latest, download_asset};
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let curl = f.0.join("mock curl");
+    let gh = f.0.join("mock gh");
+    fs::write(&curl, "#!/bin/sh\nprintf 'Not Found\\n404'\n").unwrap();
+    fs::write(&gh, r#"#!/bin/sh
+set -eu
+test "$1 $2 $3" = "api --hostname github.com"
+test "$GH_PROMPT_DISABLED" = "1"
+echo "$4" >> calls
+case "$4" in
+  repos/imal1/Gitaa/releases/latest)
+    if test -f missing; then echo "HTTP 404" >&2; exit 1; fi
+    echo '{"tag_name":"v9.0.0","assets":[{"id":42,"name":"Gitaa-arm64.zip","browser_download_url":"https://github.com/imal1/Gitaa/releases/download/v9.0.0/Gitaa-arm64.zip","digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]}'
+    ;;
+  repos/imal1/Gitaa/releases/assets/42)
+    test "$5 $6" = "-H Accept: application/octet-stream"
+    printf abc
+    ;;
+  'repos/imal1/Gitaa/releases?per_page=1')
+    test ! -f forbidden
+    echo '[]'
+    ;;
+  *) exit 2 ;;
+esac
+"#).unwrap();
+    let mut config = Config::default();
+    for (name, path) in [("/usr/bin/curl", curl), ("gh", gh)] {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        config.paths.insert(name.to_string(), path.display().to_string());
+    }
+    let runner = Runner::new(&f.0, config.clone());
+    let info = check_latest(&runner).unwrap();
+    assert_eq!(info.tag, "v9.0.0");
+    let dest = f.0.join("app.zip");
+    download_asset(&runner, &info, &dest).unwrap();
+    assert_eq!(fs::read(&dest).unwrap(), b"abc");
+    fs::write(f.0.join("missing"), "").unwrap();
+    assert!(check_latest(&runner).unwrap_err().contains("没有可供比较的正式版"));
+    fs::write(f.0.join("forbidden"), "").unwrap();
+    assert!(check_latest(&runner).unwrap_err().contains("登录"));
+    fs::remove_file(f.0.join("calls")).unwrap();
+    config.use_gh_updates = false;
+    let anonymous = Runner::new(&f.0, config);
+    assert!(check_latest(&anonymous).unwrap_err().contains("404"));
+    assert!(download_asset(&anonymous, &info, &dest).is_err());
+    assert_eq!(fs::read(&dest).unwrap(), b"abc");
+    assert!(!f.0.join("calls").exists());
 }
 
 #[test]
@@ -924,8 +1086,7 @@ fn account_credential_config_is_scoped_and_preserves_host_helpers() {
         user: "dev".into(),
         ..Default::default()
     };
-    let mut cfg = Config::default();
-    cfg.accounts = vec![github.clone(), subpath];
+    let mut cfg = Config { accounts: vec![github.clone(), subpath], ..Config::default() };
 
     let fill = |runner: &Runner, url: &str| {
         runner.execute(

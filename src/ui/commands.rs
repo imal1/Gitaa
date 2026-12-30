@@ -702,6 +702,18 @@ impl App {
                 self.select_log(cmd == "double.log")?;
                 false
             }
+            "double.branch" => {
+                let Some(idx) = self.s.snapshot.refs.iter().position(|r| {
+                    matches!(r.kind, RefKind::Local | RefKind::Remote) && r.qualified() == arg
+                }) else {
+                    return Ok(());
+                };
+                let action = format!("ref:{idx}");
+                if let Some(i) = self.nav.iter().position(|n| n.action == action) {
+                    return self.nav_action("checkout", i);
+                }
+                false
+            }
             "nav" | "double.nav" => {
                 let t = self.layout.tables.get("nav").ok_or("未找到侧栏")?;
                 let i = if cmd == "nav" { t.selected().first().copied() } else { t.clicked() };
@@ -955,18 +967,14 @@ impl App {
             .collect()
     }
     pub fn diff_selection(&self) -> std::collections::BTreeSet<usize> {
-        let selected =
-            self.layout.selected("diff").into_iter().collect::<std::collections::BTreeSet<_>>();
-        let hunks = self.s.patch.lines.iter().any(|l| l.kind == gitaa::vcs::patch::LineKind::Hunk);
-        self.s
-            .patch
-            .lines
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| !hunks || l.kind != gitaa::vcs::patch::LineKind::Meta)
-            .enumerate()
-            .filter(|(row, _)| selected.contains(row))
-            .map(|(_, v)| v.0)
+        if !self.layout.rendered_diff.as_ref().is_some_and(|p| Rc::ptr_eq(p, &self.s.patch)) {
+            return Default::default();
+        }
+        self.layout
+            .selected("diff")
+            .into_iter()
+            .filter_map(|row| self.layout.diff_rows.get(row))
+            .flat_map(|row| row.indices())
             .collect()
     }
 }
@@ -1072,6 +1080,9 @@ impl App {
                 if self.repo()?.bare {
                     return Err("裸仓库没有工作区，无法检出。".into());
                 }
+                if git && rf.kind == RefKind::Local && name == self.s.snapshot.branch {
+                    return Ok(());
+                }
                 if rf.kind == RefKind::Module {
                     return self.open(&self.root().join(name));
                 }
@@ -1089,8 +1100,11 @@ impl App {
                     }
                 };
                 if alert(
-                    "检出",
-                    &format!("切换到 {name}，保留可合并的工作区更改。"),
+                    &format!("检出「{name}」？"),
+                    &format!(
+                        "当前分支为「{}」。切换时会保留可合并的工作区更改。",
+                        self.s.snapshot.branch
+                    ),
                     &["检出", "取消"],
                     false,
                     None,

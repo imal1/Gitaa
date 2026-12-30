@@ -214,11 +214,16 @@ pub fn path(title: &str) -> Option<Option<PathBuf>> {
     let response = respond(title);
     Some(response["path"].as_str().map(PathBuf::from))
 }
-pub fn alert(title: &str, buttons: &[&str], custom: Option<&Obj>) -> Option<usize> {
+pub fn alert(title: &str, detail: &str, buttons: &[&str], custom: Option<&Obj>) -> Option<usize> {
     if !enabled() {
         return None;
     }
     let response = respond(title);
+    if let Some(expected) = response["detailContains"].as_str()
+        && !detail.contains(expected)
+    {
+        fail(&format!("alert {title} didn't contain {expected}"))
+    }
     if let Some(path) = response["rewrite"].as_str() {
         let p = PathBuf::from(path).canonicalize().unwrap();
         if !p.starts_with(std::env::var_os("GITAA_TEST_ROOT").map(PathBuf::from).unwrap())
@@ -329,6 +334,35 @@ fn coords(view: &Obj, root: &Obj) -> Value {
     let r: Rect = send!(view,convertRect:view.bounds(),toView:&**root);
     json!([r.origin.x, r.origin.y, r.size.width, r.size.height])
 }
+fn check_rounded_selection(view: &Obj, key: &str) {
+    let style: isize = send!(view, selectionHighlightStyle);
+    if style != -1 {
+        fail(&format!("rectangular system highlight behind {key}"))
+    }
+    let row: isize = send!(view, selectedRow);
+    if row < 0 {
+        fail(&format!("no selection in {key}"))
+    }
+    let cell: Obj = send!(view,viewAtColumn:0isize,row:row,makeIfNecessary:true);
+    let bounds = cell.bounds();
+    let rep: Obj = send!(cell,bitmapImageRepForCachingDisplayInRect:bounds);
+    set!(cell,cacheDisplayInRect:bounds,toBitmapImageRep:&*rep);
+    let width: isize = send!(rep, pixelsWide);
+    let height: isize = send!(rep, pixelsHigh);
+    let sample = |x: f64, y: f64| {
+        let x = (x * width as f64 / bounds.size.width) as isize;
+        let y = (y * height as f64 / bounds.size.height) as isize;
+        let mut pixel = [0usize; 8];
+        set!(rep,getPixel:pixel.as_mut_ptr(),atX:x,y:y);
+        pixel
+    };
+    let middle = bounds.size.height / 2.;
+    // Inside the horizontal inset, the corner must still expose the background.
+    let edge = sample(1., middle);
+    if sample(5., middle) == edge || sample(5., 1.) != edge {
+        fail(&format!("missing rounded selection in {key}"))
+    }
+}
 fn inspect(app: &App, name: &str) {
     let root: Obj = send!(app.window, contentView);
     let mut frames = json!({});
@@ -357,7 +391,7 @@ fn inspect(app: &App, name: &str) {
             let row:Rect=send!(t.view,rectOfRow:idx);
             h=h.max(row.size.height)
         }
-        json!({"left":t.origin().x,"height":h,"width":t.view.w(),"count":count,"wrap":app.cfg.wrap_diff})
+        json!({"left":t.origin().x,"height":h,"width":t.view.w(),"count":count,"wrap":app.cfg.wrap_diff,"split":app.layout.split_diff})
     });
     let mut report = json!({"name":name,"page":format!("{:?}",app.page),"frames":frames,"size":[root.w(),root.h()],
         "branch":s.snapshot.branch,"files":s.snapshot.files.len(),"staged":s.snapshot.count(true),"pending":s.snapshot.count(false),
@@ -520,13 +554,38 @@ pub fn drive(app: &mut App) -> bool {
         let id = app
             .nav
             .iter()
-            .position(|n| n.title.starts_with(name))
+            .position(|n| {
+                n.title.starts_with(name)
+                    && (step["remote"] != true
+                        || n.action
+                            .strip_prefix("ref:")
+                            .and_then(|s| s.parse::<usize>().ok())
+                            .and_then(|idx| app.s.snapshot.refs.get(idx))
+                            .is_some_and(|r| r.kind == gitaa::vcs::repo::RefKind::Remote))
+            })
             .unwrap_or_else(|| fail(&format!("no nav item {name}")));
         t.select(&[id], true);
         if t.selected() != [id] {
             fail(&format!("could not select {name}"))
         }
-        if step["context"].as_bool() != Some(true) {
+        if step["double"] == true {
+            // Deliver the second click to the current outline, even if the first
+            // click's jump to history has replaced the original table.
+            let view = &t.view;
+            let row: isize = send!(view, selectedRow);
+            let area: Rect = send!(view,rectOfRow:row);
+            let point = pt(area.size.width * 0.65, area.origin.y + area.size.height / 2.);
+            let loc: NSPoint = send!(view,convertPoint:point,toView:Option::<&AnyObject>::None);
+            let number: isize = send!(app.window, windowNumber);
+            let event = |kind: usize| -> Obj {
+                unsafe {
+                    msg_send![class!(NSEvent),mouseEventWithType:kind,location:loc,modifierFlags:0usize,timestamp:0.0f64,windowNumber:number,context:Option::<&AnyObject>::None,eventNumber:1isize,clickCount:2isize,pressure:1.0f32]
+                }
+            };
+            let application: Obj = unsafe { msg_send![class!(NSApplication), sharedApplication] };
+            set!(application,postEvent:&*event(2),atStart:true);
+            set!(view,mouseDown:&*event(1));
+        } else if step["context"].as_bool() != Some(true) {
             app.handle("nav")
         }
     }
@@ -724,6 +783,11 @@ pub fn drive(app: &mut App) -> bool {
     }
     if let Some(material) = step["checkBackdrop"].as_str() {
         check_backdrop(app, material);
+    }
+    if let Some(keys) = step["rounded"].as_array() {
+        for key in keys.iter().filter_map(Value::as_str) {
+            check_rounded_selection(&app.layout.tables[key].view, key);
+        }
     }
     if let Some(name) = step["capture"].as_str() {
         let root: Obj = send!(app.window, contentView);

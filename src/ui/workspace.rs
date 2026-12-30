@@ -195,6 +195,13 @@ impl App {
             })
             .collect();
         t.style(styles);
+        let targets = rows.clone();
+        let snapshot = self.s.snapshot.clone();
+        t.branch_hit(move |i| {
+            let idx = targets.get(i)?.action.strip_prefix("ref:")?.parse::<usize>().ok()?;
+            let rf = snapshot.refs.get(idx)?;
+            matches!(rf.kind, RefKind::Local | RefKind::Remote).then(|| rf.qualified())
+        });
         let labels = rows.clone();
         t.load(
             rows.len(),
@@ -599,7 +606,7 @@ impl App {
             move |i, r, on| {
                 let h = r.size.height;
                 if on {
-                    p.highlight(r, p.select)
+                    p.selection(r)
                 } else if i % 2 == 1 && i < count {
                     fill_alpha(r, p.row_alt(), p.content_opacity())
                 }

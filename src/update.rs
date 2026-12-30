@@ -26,6 +26,8 @@ pub struct ReleaseInfo {
     pub asset_url: Option<String>,
     pub asset_size: Option<u64>,
     pub asset_digest: Option<String>,
+    // Only set for a release fetched by gh from the fixed Gitaa repository.
+    gh_asset_id: Option<u64>,
 }
 
 impl ReleaseInfo {
@@ -118,9 +120,17 @@ pub fn endpoint_url() -> Result<Url> {
 }
 
 pub fn parse_release(bytes: &[u8], override_origin: Option<&Url>) -> Result<ReleaseInfo> {
+    parse_release_from(bytes, override_origin, false)
+}
+
+fn parse_release_from(
+    bytes: &[u8],
+    override_origin: Option<&Url>,
+    via_gh: bool,
+) -> Result<ReleaseInfo> {
     let value: Value = serde_json::from_slice(bytes).map_err(|_| "无法解析 GitHub Release 数据")?;
-    if value["draft"].as_bool().unwrap_or(false) {
-        return Err("最新 Release 为草稿状态".into());
+    if value["draft"] == true || value["prerelease"] == true {
+        return Err("发布源仅返回了草稿或预发布版本，暂时无法比较正式版。".into());
     }
     let tag = value["tag_name"]
         .as_str()
@@ -174,6 +184,7 @@ pub fn parse_release(bytes: &[u8], override_origin: Option<&Url>) -> Result<Rele
         (None, None, None, None)
     };
 
+    let gh_asset_id = chosen.filter(|_| via_gh).and_then(|asset| asset["id"].as_u64());
     Ok(ReleaseInfo {
         tag,
         version,
@@ -185,7 +196,39 @@ pub fn parse_release(bytes: &[u8], override_origin: Option<&Url>) -> Result<Rele
         asset_url,
         asset_size,
         asset_digest,
+        gh_asset_id,
     })
+}
+
+fn github_api(path: &str) -> Job {
+    Job::new("gh", ["api", "--hostname", "github.com", path])
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GH_PAGER", "cat")
+        .with_limit(2 * 1024 * 1024)
+}
+
+fn check_private_release(runner: &Runner) -> Result<ReleaseInfo> {
+    // Let gh use its own login. Never extract a token or pass a response URL to gh.
+    let job = github_api("repos/imal1/Gitaa/releases/latest");
+    let bytes = runner.bytes(job).map_err(|err| {
+        if runner.cancel.stopped() {
+            return "已取消".to_owned();
+        }
+        if err.contains("找不到 gh") {
+            return "无法匿名读取发布源。请安装 GitHub CLI 并登录有权访问 imal1/Gitaa 的账户，或在浏览器中打开发布页。".into();
+        }
+        if err.contains("HTTP 404")
+            && runner.bytes(github_api("repos/imal1/Gitaa/releases?per_page=1")).is_ok()
+        {
+            return "已连上 GitHub，但仓库还没有可供比较的正式版。请稍后重试。".to_owned();
+        }
+        if err.to_ascii_lowercase().contains("rate limit") {
+            return "GitHub 请求次数已达上限，请稍后重试。".to_owned();
+        }
+        "无法通过 GitHub CLI 读取发布信息。请检查网络，用 gh auth status 确认登录状态，并确认账户可访问 imal1/Gitaa。".into()
+    })?;
+    parse_release_from(&bytes, None, true)
 }
 
 pub fn check_latest(runner: &Runner) -> Result<ReleaseInfo> {
@@ -196,7 +239,6 @@ pub fn check_latest(runner: &Runner) -> Result<ReleaseInfo> {
         "/usr/bin/curl",
         [
             "-q",
-            "--fail-with-body",
             "--silent",
             "--show-error",
             "--location",
@@ -216,59 +258,80 @@ pub fn check_latest(runner: &Runner) -> Result<ReleaseInfo> {
             "X-GitHub-Api-Version: 2022-11-28",
             "-H",
             &format!("User-Agent: {ua}"),
+            "--write-out",
+            "\n%{http_code}",
             "--",
             url.as_str(),
         ],
     )
     .with_limit(2 * 1024 * 1024);
-    let bytes = runner.bytes(job).map_err(|err| {
-        if err.contains("404") {
-            "未找到已发布的 GitHub Release。".to_owned()
-        } else if err.contains("403") && err.to_ascii_lowercase().contains("rate limit") {
-            "GitHub API 请求达到频率限制，请稍后再试。".to_owned()
-        } else {
-            format!("无法连接到 GitHub 检查更新：{err}")
+    let bytes = runner.bytes(job).map_err(|err| format!("请检查网络和代理设置后重试。\n{err}"))?;
+    let split = bytes.iter().rposition(|&b| b == b'\n').ok_or("未收到更新服务的状态码。")?;
+    let body = &bytes[..split];
+    let status = std::str::from_utf8(&bytes[split + 1..]).unwrap_or("");
+    match status {
+        "200" => parse_release(body, override_origin),
+        "429" => Err("GitHub 请求次数已达上限，请稍后重试。".into()),
+        "403" if String::from_utf8_lossy(body).to_ascii_lowercase().contains("rate limit") => {
+            Err("GitHub 请求次数已达上限，请稍后重试。".into())
         }
-    })?;
-    parse_release(&bytes, override_origin)
+        "401" | "403" | "404" if override_origin.is_none() && runner.config.use_gh_updates => {
+            check_private_release(runner)
+        }
+        "404" => {
+            Err("发布源不可见或尚无正式版（HTTP 404）。请检查仓库访问权限或打开发布页查看。".into())
+        }
+        "401" | "403" => Err(format!("无法访问发布源（HTTP {status}）。请检查账户权限。")),
+        _ => Err(format!("更新服务响应异常（HTTP {status}）。请稍后重试。")),
+    }
 }
 
 pub fn download_asset(runner: &Runner, info: &ReleaseInfo, dest: &Path) -> Result<(PathBuf, u64)> {
     let asset_url = info.asset_url.as_deref().ok_or("该版本未附带可下载的应用安装包")?;
-    let endpoint = endpoint_url().ok();
-    let override_origin = endpoint.as_ref().filter(|u| u.as_str() != RELEASE_API_URL);
+    let endpoint = endpoint_url()?;
+    let override_origin = (endpoint.as_str() != RELEASE_API_URL).then_some(&endpoint);
     let validated = allowed_https_url(asset_url, override_origin).ok_or("更新包下载地址不受信任")?;
     let parent = dest.parent().ok_or("保存路径无效")?;
     fs::create_dir_all(parent).map_err(|e| format!("无法创建目标目录：{e}"))?;
     let temp = dest.with_extension(format!("{}.download.tmp", std::process::id()));
     let _ = fs::remove_file(&temp);
     let ua = format!("Gitaa/{CURRENT_VERSION}");
-    let job = Job::new(
-        "/usr/bin/curl",
-        [
-            "-q",
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--max-redirs",
-            "5",
-            "--connect-timeout",
-            "15",
-            "--max-time",
-            "300",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "-H",
-            &format!("User-Agent: {ua}"),
-            "-o",
-        ],
-    )
-    .arg(&temp)
-    .args(["--", &validated]);
-    if let Err(err) = runner.execute(job) {
+    let download = if let Some(id) = info.gh_asset_id {
+        if override_origin.is_some() || !runner.config.use_gh_updates {
+            return Err("更新设置已更改，请重新检查更新。".into());
+        }
+        let job = github_api(&format!("repos/imal1/Gitaa/releases/assets/{id}"))
+            .args(["-H", "Accept: application/octet-stream"]);
+        runner.export(job, &temp, false).map(|_| ())
+    } else {
+        let job = Job::new(
+            "/usr/bin/curl",
+            [
+                "-q",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--max-redirs",
+                "5",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                "300",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "-H",
+                &format!("User-Agent: {ua}"),
+                "-o",
+            ],
+        )
+        .arg(&temp)
+        .args(["--", &validated]);
+        runner.execute(job).map(|_| ())
+    };
+    if let Err(err) = download {
         let _ = fs::remove_file(&temp);
         return Err(format!("下载更新包失败：{err}"));
     }

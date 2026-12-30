@@ -971,6 +971,11 @@ impl App {
                 if id == "checkout" {
                     let idx = pick.picked();
                     let name = defaults.get(idx).and_then(Option::as_deref);
+                    let window: Option<Obj> = send!(pick, window);
+                    let target: Option<Str> = send!(pick, titleOfSelectedItem);
+                    if let (Some(window), Some(target)) = (window, target) {
+                        set!(window,setTitle:&*ns(&format!("检出 · {target}")));
+                    }
                     revision.enable(idx == 0);
                     tracking.enable(name.is_some());
                     set!(tracking,setState:isize::from(name.is_some()));
@@ -978,7 +983,11 @@ impl App {
                 }
                 local.enable(tracking.on());
             });
-            if !d.run("检出 / 更新", "检出") {
+            let title = match refs.get(initial.wrapping_sub(1)) {
+                Some(r) if r.kind == RefKind::Remote => format!("检出远程分支「{}」", r.name),
+                _ => "检出 / 更新".into(),
+            };
+            if !d.run(&title, "检出") {
                 return Ok(());
             }
             (d, false)

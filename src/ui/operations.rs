@@ -184,12 +184,14 @@ impl App {
                 Ok(())
             }
             "fileMenu" => {
+                let tool = super::preferences::diff_label(&self.cfg.diff_tool);
                 self.popup(
                     cmd,
                     &[
                         ("复制路径", "copyPath"),
                         ("在访达中显示", "revealFile"),
-                        ("外部差异工具", "externalDiff"),
+                        (&format!("外部差异工具 · {tool}"), "externalDiff"),
+                        ("配置外部差异工具…", "settings:diff"),
                         ("逐行追溯", "blame"),
                         ("文件历史", "fileLog"),
                         ("创建补丁…", "createPatch"),
@@ -201,6 +203,15 @@ impl App {
                 self.popup(
                     cmd,
                     &[
+                        (
+                            if self.cfg.side_by_side { "统一差异" } else { "✓ 统一差异" },
+                            "diffMode:unified",
+                        ),
+                        (
+                            if self.cfg.side_by_side { "✓ 左右对照" } else { "左右对照" },
+                            "diffMode:split",
+                        ),
+                        ("-", ""),
                         (
                             if self.cfg.ignore_spaces { "✓ 忽略空白" } else { "忽略空白" },
                             "ignoreSpaces",
@@ -216,9 +227,17 @@ impl App {
                         (if self.cfg.wrap_diff { "✓ 自动换行" } else { "自动换行" }, "wrapDiff"),
                         ("上下文行数…", "diffContext"),
                         ("字体大小…", "diffFont"),
+                        ("差异与合并设置…", "settings:diff"),
                         ("复制所选行", "copyLines"),
                     ],
                 );
+                Ok(())
+            }
+            "diffMode" => {
+                self.cfg.side_by_side =
+                    if arg.is_empty() { self.layout.choice("diffMode") == 1 } else { arg == "split" };
+                self.needs_redraw = true;
+                self.save();
                 Ok(())
             }
             "wrapDiff" => {
@@ -335,7 +354,7 @@ impl App {
         {
             return Ok(());
         }
-        let bytes = self.s.patch.select(&selection, mode)?;
+        let bytes = self.s.patch.select_for_view(&selection, mode, self.layout.split_diff)?;
         let raw = self.s.patch.raw.clone();
         self.tasks.submit(Slot::Write, "应用差异", self.runner(), move |r| {
             let now = repo::diff(r, &repo, &file, &source)?;

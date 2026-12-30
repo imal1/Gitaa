@@ -2,7 +2,7 @@ use super::{
     app::{App, Page},
     art::panel,
     credentials,
-    dialog::{self, Dialog},
+    dialog::Dialog,
     native::*,
     tasks::{Payload, Slot},
 };
@@ -13,7 +13,6 @@ use gitaa::{
     runner::Runner,
     vcs::repo::{self, Repository, Snapshot},
 };
-use std::{cell::Cell, rc::Rc};
 
 // Use an independent Keychain identity, never a Git hosting account or credential helper.
 fn credential(cfg: &Settings) -> Result<Account> {
@@ -26,27 +25,6 @@ fn credential(cfg: &Settings) -> Result<Account> {
 }
 
 impl App {
-    pub fn run_settings_with_ai(&mut self, d: &mut Dialog) -> Result<bool> {
-        button(&d.container(), rect(467., 15., 128., 24.), "AI 生成…", "dialog.aiSettings")
-            .tip("配置所有 Git 仓库使用的模型和提交模板");
-        // Suspend the parent panel while editing the model. Its unsaved fields survive.
-        loop {
-            let open = Rc::new(Cell::new(false));
-            let requested = open.clone();
-            d.on_change(move |event| {
-                if event == "aiSettings" {
-                    requested.set(true);
-                    dialog::respond("modal.cancel");
-                }
-            });
-            let save = d.run("Gitaa 设置", "保存");
-            if !open.get() {
-                return Ok(save);
-            }
-            self.ai_settings()?;
-        }
-    }
-
     pub(super) fn build_ai_form(
         &self,
         d: &mut Dialog,

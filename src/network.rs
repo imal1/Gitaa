@@ -89,7 +89,10 @@ impl Network {
     /// Return a per-process Git configuration override if one is needed. The
     /// proxy server receives HTTPS via CONNECT. TLS verification stays enabled.
     pub(crate) fn apply(&self, cmd: &mut Command, program: &str) -> Result<Option<&str>> {
-        if !matches!(program, "git" | "hg" | "git-lfs" | "git-flow" | "git-subtree" | "/usr/bin/curl") {
+        if !matches!(
+            program,
+            "git" | "hg" | "git-lfs" | "git-flow" | "git-subtree" | "/usr/bin/curl" | "gh"
+        ) {
             return Ok(None);
         }
         if !self.ca_bundle.is_empty() {
@@ -98,6 +101,9 @@ impl Network {
                 return Err("证书包需要使用绝对路径".into());
             }
             cmd.env("GIT_SSL_CAINFO", path).env("CURL_CA_BUNDLE", path);
+            if program == "gh" {
+                cmd.env("SSL_CERT_FILE", path);
+            }
             if program == "hg" {
                 cmd.arg("--config").arg(format!("web.cacerts={}", self.ca_bundle));
             }

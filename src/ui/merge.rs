@@ -98,7 +98,7 @@ impl Picker {
             move |i| format!("{} {}", names[i].commit.short(), names[i].commit.description),
             move |i, r, on| {
                 if on {
-                    fill(r, p.select)
+                    p.selection(r)
                 }
                 draw_log_row(&list[i], r, on, p, columns, (&head, "", "", &[]), tags);
             },
@@ -172,7 +172,7 @@ impl Picker {
             move |i| labels[i].1.clone(),
             move |i, r, on| {
                 if on {
-                    fill(r, p.select)
+                    p.selection(r)
                 }
                 file_badge(6., (r.size.height - 17.) / 2., entries[i].0, p);
                 print(
@@ -248,7 +248,11 @@ impl Picker {
                     LineKind::Hunk => p.bar,
                     _ => p.code,
                 };
-                fill(r, if on { p.select } else { bg });
+                if on {
+                    p.selection(r)
+                } else {
+                    fill(r, bg)
+                }
                 fill(rect(60., 0., 1., h), p.line);
                 for (n, num) in [row.old, row.new].into_iter().enumerate() {
                     if let Some(v) = num {

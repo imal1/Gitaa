@@ -13,6 +13,17 @@ use gitaa::vcs::{
 use objc2::{class, msg_send, runtime::AnyObject};
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
+pub(super) const STATUS_FILTERS: [&str; 7] = [
+    "待处理文件，按状态排序",
+    "已修改和已跟踪文件",
+    "仅未跟踪文件",
+    "仅冲突文件",
+    "仅已忽略文件",
+    "仅已暂存文件",
+    "所有文件（含未修改）",
+];
+pub(super) const FILE_SORTS: [&str; 3] = ["按文件状态排序", "按路径排序", "按扩展名排序"];
+
 fn toolbar_symbol(parent: &Obj, frame: Rect, icon: &str, title: &str, cmd: &str) -> Obj {
     let b = button(parent, frame, title, cmd);
     let image: Option<Obj> = unsafe {
@@ -321,24 +332,12 @@ impl App {
         let p = self.pal;
         let h = bar.h();
         let cy = ((h - 24.) / 2.).round();
-        let choices = if work {
-            vec![
-                "待处理文件，按状态排序",
-                "已修改和已跟踪文件",
-                "仅未跟踪文件",
-                "仅冲突文件",
-                "仅已忽略文件",
-                "仅已暂存文件",
-                "所有文件（含未修改）",
-            ]
-        } else {
-            vec!["按文件状态排序", "按路径排序", "按扩展名排序"]
-        };
+        let choices: &[&str] = if work { &STATUS_FILTERS } else { &FILE_SORTS };
         let picker_w = if work { 198. } else { 128. };
         let picker = popup(
             bar,
             rect(8., cy, picker_w, 24.),
-            &choices,
+            choices,
             if work { self.s.file_filter } else { self.s.sort },
             if work { "statusFilter" } else { "sort" },
         );
@@ -846,7 +845,7 @@ impl App {
                 let h = r.size.height;
                 let w = r.size.width;
                 if on {
-                    p.highlight(r, p.select);
+                    p.selection(r);
                 }
                 let f = &rows[i];
                 let staged = staged || combined && f.staged();
@@ -1074,8 +1073,26 @@ impl App {
         let name = self.s.file.as_ref().map(|f| path_label(&f.path)).unwrap_or_else(|| "差异".into());
         let added_n = self.s.patch.lines.iter().filter(|l| l.kind == LineKind::Added).count();
         let removed_n = self.s.patch.lines.iter().filter(|l| l.kind == LineKind::Deleted).count();
-        let stats_w = if added_n > 0 || removed_n > 0 { 84. } else { 0. };
-        let controls_w = 136.;
+        let stats_w = if bar.w() >= 340. && (added_n > 0 || removed_n > 0) { 84. } else { 0. };
+        let has_hunks = self.s.patch.lines.iter().any(|l| l.kind == LineKind::Hunk);
+        let compare = has_hunks && !self.s.patch.binary && self.s.annotations.is_none();
+        let split = compare && self.cfg.side_by_side;
+        let controls_w = if compare && bar.w() >= 496. {
+            let mode = new_view!(NSSegmentedControl, rect(bar.w() - 238., 7., 104., 26.));
+            set!(mode,setSegmentCount:2isize);
+            set!(mode,setLabel:&*ns("统一"),forSegment:0isize);
+            set!(mode,setLabel:&*ns("左右"),forSegment:1isize);
+            set!(mode,setSelectedSegment:isize::from(split));
+            set!(mode,setAccessibilityLabel:&*ns("差异显示方式"));
+            mode.tip("统一差异或左右对照");
+            mode.action("diffMode");
+            mode.resize(RIGHT);
+            bar.add(&mode);
+            self.layout.keep("diffMode", mode);
+            246.
+        } else {
+            136.
+        };
         let label = text(
             &bar,
             rect(36., (bar_h - 19.) / 2., (bar.w() - 44. - controls_w - stats_w).max(60.), 19.),
@@ -1168,7 +1185,7 @@ impl App {
         }
         let font_size = self.cfg.font_size;
         let line_h = (font_size * 1.68).round().max(18.);
-        let y = if patch.truncated { bar_h + 26. } else { bar_h };
+        let mut y = if patch.truncated { bar_h + 26. } else { bar_h };
         if patch.truncated {
             text(
                 parent,
@@ -1179,6 +1196,35 @@ impl App {
                 false,
             );
         }
+        if split {
+            let captions = match self.s.source {
+                Source::Work if self.git() => ["暂存区", "工作区"],
+                Source::Index => ["HEAD", "暂存区"],
+                Source::Work => ["父修订", "工作区"],
+                Source::Revision { .. } => ["变更前", "变更后"],
+            };
+            let labels = canvas(
+                rect(0., y, parent.w(), 24.),
+                Rc::new(move |r, _| {
+                    let mid = (r.size.width / 2.).floor();
+                    fill_alpha(r, p.soft, p.content_opacity());
+                    for (i, title) in captions.iter().enumerate() {
+                        print(
+                            rect(mid * i as f64 + 12., 0., mid - 24., 23.),
+                            title,
+                            &font(11.5, true),
+                            p.muted,
+                            0,
+                        );
+                    }
+                    fill(rect(mid, 0., 1., 24.), p.line);
+                    fill(rect(0., 23., r.size.width, 1.), p.line);
+                }),
+            );
+            labels.resize(FLEX_W);
+            parent.add(&labels);
+            y += 24.;
+        }
         let table = Table::new_transparent(
             parent,
             rect(0., y, parent.w(), (parent.h() - y).max(20.)),
@@ -1188,7 +1234,7 @@ impl App {
             true,
         );
         table.scroll.resize(FILL);
-        let mut ids = vec![];
+        let ids = Rc::new(patch.display_rows(split));
         let mut longest = 0.0f64;
         let face = mono(font_size);
         let numbers = mono((font_size - 1.).max(9.));
@@ -1200,8 +1246,9 @@ impl App {
             send!(ns(&count.to_string()),sizeWithAttributes:&*attributes(&numbers,p.fg));
         let column = 36f64.max(num_width.width.ceil() + 10.).min((parent.w() - 90.) / 2.);
         let sign_w = 22.;
-        let gutter = 2. * column + 1.;
-        let available = (parent.w() - gutter - sign_w - 10.).max(30.);
+        let gutter = if split { column + 1. } else { 2. * column + 1. };
+        let pane_width = if split { (parent.w() / 2.).floor() } else { parent.w() };
+        let available = (pane_width - gutter - sign_w - 10.).max(30.);
         let advance = |text: &str| {
             let measured: NSSize = send!(ns(text),sizeWithAttributes:&*attr);
             measured.width
@@ -1212,7 +1259,6 @@ impl App {
             space: advance(if spaces { "·" } else { " " }),
             tab: advance(if spaces { "→   " } else { "    " }),
         };
-        let has_hunks = patch.lines.iter().any(|l| l.kind == LineKind::Hunk);
         for (idx, l) in patch.lines.iter().enumerate() {
             if has_hunks && l.kind == LineKind::Meta {
                 continue;
@@ -1228,11 +1274,11 @@ impl App {
                     longest = longest.max(width.ceil());
                 }
             }
-            ids.push(idx);
         }
         let mut headings = HashMap::new();
         let mut styles = Vec::with_capacity(ids.len());
-        for (row, &idx) in ids.iter().enumerate() {
+        for (row, pair) in ids.iter().enumerate() {
+            let idx = pair.old.or(pair.new).unwrap();
             let header = patch.lines[idx].kind == LineKind::Hunk;
             if header {
                 let raw = patch.text(idx);
@@ -1252,19 +1298,22 @@ impl App {
             }
             let mut height = if header { (line_h + 10.).max(30.) } else { line_h };
             if wrap && !header {
-                let bytes = patch.line(idx);
-                if (bytes.len() as f64 * widths.latin * 1.5 > available || bytes.contains(&b'\t'))
-                    && widths.measure(bytes).is_none_or(|w| w.ceil() + 2. > available)
-                {
-                    let s = ns(&code_text(patch.text(idx), spaces));
-                    let estimate: Rect = send!(s,boundingRectWithSize:size(available,1e7),options:3usize,attributes:&*attr,context:Option::<&objc2::runtime::AnyObject>::None);
-                    height = height.max(estimate.size.height.ceil() + 4.);
+                for idx in pair.indices() {
+                    let bytes = patch.line(idx);
+                    if (bytes.len() as f64 * widths.latin * 1.5 > available || bytes.contains(&b'\t'))
+                        && widths.measure(bytes).is_none_or(|w| w.ceil() + 2. > available)
+                    {
+                        let s = ns(&code_text(patch.text(idx), spaces));
+                        let estimate: Rect = send!(s,boundingRectWithSize:size(available,1e7),options:3usize,attributes:&*attr,context:Option::<&objc2::runtime::AnyObject>::None);
+                        height = height.max(estimate.size.height.ceil() + 4.);
+                    }
                 }
             }
             styles.push(RowStyle { height, color: None, disclosure: false });
         }
         table.style(styles);
-        let ids = Rc::new(ids);
+        self.layout.diff_rows = ids.clone();
+        self.layout.split_diff = split;
         let names = ids.clone();
         let original = patch.clone();
         let editable = self.can_patch();
@@ -1277,21 +1326,33 @@ impl App {
         if wrap {
             set!(table.scroll,setHasHorizontalScroller:false)
         } else {
-            table.width(parent.w().max(gutter + sign_w + 20. + longest));
+            table.width(parent.w() + (longest - available + 10.).max(0.));
         }
         let viewport = table.watch_horizontal_scroll();
         table.load(
             ids.len(),
             None,
-            move |i| original.text(names[i]),
+            move |i| {
+                let pair = names[i];
+                if split && !pair.old.is_some_and(|idx| original.lines[idx].kind == LineKind::Hunk) {
+                    format!(
+                        "左 {}    右 {}",
+                        pair.old.map(|n| original.text(n)).unwrap_or_default(),
+                        pair.new.map(|n| original.text(n)).unwrap_or_default()
+                    )
+                } else {
+                    original.text(pair.old.unwrap())
+                }
+            },
             move |row, r, on| {
-                let i = ids[row];
+                let pair = ids[row];
+                let i = pair.old.or(pair.new).unwrap();
                 let l = &patch.lines[i];
                 let h = r.size.height;
                 let (left, visible) = viewport.get();
                 if l.kind == LineKind::Hunk {
                     if on {
-                        p.highlight(r, p.select);
+                        p.selection(rect(left, 0., visible, h));
                     } else {
                         fill_alpha(r, p.blue, if p.dark { 0.14 } else { 0.07 });
                     }
@@ -1323,59 +1384,70 @@ impl App {
                     return;
                 }
                 if on {
-                    p.highlight(r, p.select);
-                } else {
-                    match l.kind {
-                        LineKind::Added => p.highlight(r, p.added),
-                        LineKind::Deleted => p.highlight(r, p.removed),
-                        _ => {}
-                    }
+                    p.selection(rect(left, 0., visible, h));
+                    round(rect(left + 6., 4., 3., h - 8.), 1.5, p.blue);
                 }
-                let raw_text = patch.text(i);
-                let (sign_ch, body_raw) = match l.kind {
-                    LineKind::Added => {
-                        ("+", raw_text.strip_prefix('+').unwrap_or(&raw_text).to_owned())
+                // Both sides share a single scroll view. Clip the code inside
+                // each half while the line numbers and divider stay fixed.
+                let width = if split { (visible / 2.).floor() } else { visible };
+                for (side, index) in
+                    [pair.old, pair.new].into_iter().enumerate().take(if split { 2 } else { 1 })
+                {
+                    let x = left + side as f64 * width;
+                    let pane = rect(x, 0., width, h);
+                    let Some(i) = index else {
+                        if !on {
+                            fill_alpha(pane, p.soft, p.content_opacity());
+                        }
+                        continue;
+                    };
+                    let l = &patch.lines[i];
+                    if !on {
+                        match l.kind {
+                            LineKind::Added => p.highlight(pane, p.added),
+                            LineKind::Deleted => p.highlight(pane, p.removed),
+                            _ => {}
+                        }
+                        fill_alpha(rect(x, 0., gutter, h), p.soft, p.content_opacity());
                     }
-                    LineKind::Deleted => {
-                        ("−", raw_text.strip_prefix('-').unwrap_or(&raw_text).to_owned())
+                    let mut raw = patch.text(i);
+                    let (sign, color, prefix) = match l.kind {
+                        LineKind::Added => ("+", p.green, "+"),
+                        LineKind::Deleted => ("−", p.red, "-"),
+                        LineKind::Context => (" ", p.code_ln, " "),
+                        _ => (" ", p.code_ln, ""),
+                    };
+                    if raw.starts_with(prefix) {
+                        raw.drain(..prefix.len());
                     }
-                    LineKind::Context => {
-                        (" ", raw_text.strip_prefix(' ').unwrap_or(&raw_text).to_owned())
+                    let code = code_text(raw, spaces);
+                    let code_x = x + gutter + sign_w - left;
+                    let code_rect = if wrap && h > line_h {
+                        rect(code_x, 2., available, h - 2.)
+                    } else {
+                        rect(code_x, 0., left + width - gutter - sign_w - 6., h)
+                    };
+                    draw_syntax_line(code_rect, &code, &face, p, wrap, line_h, left);
+                    for (j, v) in [l.old, l.new].into_iter().enumerate() {
+                        if let Some(n) = v
+                            && (!split || j == side)
+                        {
+                            let offset = if split { 0. } else { j as f64 * column };
+                            print(
+                                rect(x + offset + 2., 0., column - 8., line_h),
+                                &n.to_string(),
+                                &numbers,
+                                p.code_ln,
+                                2,
+                            );
+                        }
                     }
-                    _ => (" ", raw_text),
-                };
-                let code = code_text(body_raw, spaces);
-                let code_x = gutter + sign_w;
-                let code_rect = if wrap && h > line_h {
-                    rect(code_x, 2., available, h - 2.)
-                } else {
-                    rect(code_x, 0., (r.size.width - code_x - 6.).max(0.), h)
-                };
-                draw_syntax_line(code_rect, &code, &face, p, wrap, line_h, left);
-                // Line-number gutter pinned to viewport left.
-                let gutter_color = if on { p.select } else { p.soft };
-                fill_alpha(rect(left, 0., gutter, h), gutter_color, p.content_opacity());
-                if on {
-                    fill(rect(left, 0., 3., h), p.blue);
+                    fill(rect(x + gutter, 0., 1., h), p.line);
+                    print(rect(x + gutter + 1., 0., sign_w, line_h), sign, &face, color, 1);
                 }
-                for (j, v) in [l.old, l.new].into_iter().enumerate() {
-                    if let Some(n) = v {
-                        print(
-                            rect(left + j as f64 * column + 2., 0., column - 8., line_h),
-                            &n.to_string(),
-                            &numbers,
-                            p.code_ln,
-                            2,
-                        );
-                    }
+                if split {
+                    fill(rect(left + width, 0., 1., h), p.line);
                 }
-                fill(rect(left + gutter, 0., 1., h), p.line);
-                let sign_col = match l.kind {
-                    LineKind::Added => p.green,
-                    LineKind::Deleted => p.red,
-                    _ => p.code_ln,
-                };
-                print(rect(left + gutter + 1., 0., sign_w, line_h), sign_ch, &face, sign_col, 1);
             },
         );
         let mut cmds = vec![];

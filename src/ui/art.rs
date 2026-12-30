@@ -155,6 +155,10 @@ impl Palette {
     pub fn highlight(self, r: Rect, rgb: u32) {
         fill_alpha(r, rgb, if self.material == Material::Solid { 1. } else { 0.68 });
     }
+    pub fn selection(self, r: Rect) {
+        let inset = rect(r.origin.x + 4., r.origin.y + 1., r.size.width - 8., r.size.height - 2.);
+        round_alpha(inset, 7., self.select, if self.material == Material::Solid { 1. } else { 0.8 });
+    }
     pub fn row_alt(self) -> u32 {
         if self.dark { 0x21262f } else { 0xf9fafc }
     }
@@ -184,8 +188,8 @@ define_class!(
                     ok && {let b:bool=send!(p,isSelected);b}
                 });
                 if !selected&&self.ivars().hovered.get(){
-                    alpha(0x2684ff,0.12).setFill();
-                    unsafe{let _:()=msg_send![class!(NSBezierPath),fillRect:self.bounds()];}
+                    let r=self.bounds();
+                    round_alpha(rect(2.,1.,r.size.width-4.,r.size.height-2.),8.,0x2684ff,0.12);
                 }
                 draw(self.bounds(),selected);
             }

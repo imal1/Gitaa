@@ -406,7 +406,7 @@ pub fn alert(
         }
     }
     #[cfg(test)]
-    if let Some(response) = super::testing::alert(title, buttons, custom) {
+    if let Some(response) = super::testing::alert(title, detail, buttons, custom) {
         return response;
     }
     let result: isize = send!(box_, runModal);

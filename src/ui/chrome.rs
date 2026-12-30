@@ -206,7 +206,15 @@ impl App {
         let mut previous_key = None;
         for (key, v) in &self.layout.tables {
             if !self.reset_scroll {
-                positions.insert(key.clone(), v.origin());
+                let mut origin = v.origin();
+                if key == "log" {
+                    // Keep the same top row when switching between compact and regular heights.
+                    let previous: f64 = send!(v.view, rowHeight);
+                    if previous > 0. {
+                        origin.y *= self.log_row_height() / previous;
+                    }
+                }
+                positions.insert(key.clone(), origin);
             }
             if focus.as_ref().is_some_and(|x| std::ptr::eq(&**x, &*v.view)) {
                 previous_key = Some(key.clone())
@@ -280,6 +288,7 @@ impl App {
             && let Some(previous) = &old.rendered_diff
             && let Some(next) = &self.layout.rendered_diff
             && std::rc::Rc::ptr_eq(previous, next)
+            && old.split_diff == self.layout.split_diff
             && let Some(t) = self.layout.tables.get("diff")
         {
             t.select(&old.selected("diff"), false);
@@ -807,7 +816,7 @@ impl App {
                 x += 56.;
             }
             let right_items = [
-                ("gearshape", "设置", "repoSettings"),
+                ("gearshape", "设置", "settings"),
                 ("folder", "访达", "finder"),
                 ("terminal", "终端", "terminal"),
                 ("globe", "远程", "web"),

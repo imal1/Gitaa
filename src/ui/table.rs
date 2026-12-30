@@ -9,12 +9,42 @@ use objc2::{
     rc::{Allocated, Retained},
     runtime::AnyObject,
 };
-use objc2_app_kit::NSTableRowView;
+use objc2_app_kit::{NSOutlineView, NSTableRowView, NSTableViewSelectionHighlightStyle};
 use objc2_foundation::{NSObject, NSObjectProtocol};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+
+type BranchHit = Box<dyn Fn(usize) -> Option<String>>;
+define_class!(
+    // Clicking a branch jumps to history and can replace the entire outline
+    // before AppKit dispatches doubleAction. Hit-test the actual second click.
+    #[unsafe(super=NSOutlineView)]
+    #[thread_kind=MainThreadOnly]
+    #[ivars=RefCell<Option<BranchHit>>]
+    struct GitaaNavigation;
+    unsafe impl NSObjectProtocol for GitaaNavigation {}
+    impl GitaaNavigation {
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &AnyObject) {
+            let clicks:isize=send!(event,clickCount);
+            if clicks==2 && let Some(hit)=self.ivars().borrow().as_ref() {
+                let point:NSPoint=send!(event,locationInWindow);
+                let local:NSPoint=send!(self,convertPoint:point,fromView:Option::<&AnyObject>::None);
+                let row:isize=send!(self,rowAtPoint:local);
+                if row>=0 {
+                    let item:Option<Obj>=send!(self,itemAtRow:row);
+                    if let Some(target)=item.and_then(|v|hit(item_index(&v))) {
+                        emit(format!("double.branch:{target}"));
+                        return;
+                    }
+                }
+            }
+            unsafe{let _:()=msg_send![super(self),mouseDown:event];}
+        }
+    }
+);
 
 define_class!(
     #[unsafe(super=NSTableRowView)]
@@ -349,7 +379,15 @@ impl Table {
             transparent_scroll(parent, r, key != "nav")
         };
         let f = rect(0., 0., r.size.width, r.size.height);
-        let t = if outline { new_view!(NSOutlineView, f) } else { new_view!(NSTableView, f) };
+        let t = if key == "nav" {
+            let alloc = GitaaNavigation::alloc(mtm()).set_ivars(RefCell::default());
+            let nav: Retained<GitaaNavigation> = unsafe { msg_send![super(alloc),initWithFrame:f] };
+            unsafe { Retained::cast_unchecked(nav) }
+        } else if outline {
+            new_view!(NSOutlineView, f)
+        } else {
+            new_view!(NSTableView, f)
+        };
         t.set_id(key);
         if let Some(rgb) = bg {
             t.bg(rgb);
@@ -379,7 +417,8 @@ impl Table {
         set!(t,setAllowsEmptySelection:true);
         set!(t,setUsesAutomaticRowHeights:false);
         set!(t,setFocusRingType:1usize);
-        set!(t,setSelectionHighlightStyle:0isize);
+        // Our canvases paint the selection, including its transparent corners.
+        set!(t,setSelectionHighlightStyle:NSTableViewSelectionHighlightStyle::None);
         set!(t,setColumnAutoresizingStyle:1usize);
         let col: Obj = unsafe {
             let a: Allocated<AnyObject> = msg_send![class!(NSTableColumn), alloc];
@@ -415,6 +454,10 @@ impl Table {
     }
     pub fn style(&self, styles: Vec<RowStyle>) {
         self.source.ivars().style.replace(styles);
+    }
+    pub fn branch_hit(&self, hit: impl Fn(usize) -> Option<String> + 'static) {
+        let nav = self.view.downcast_ref::<GitaaNavigation>().expect("navigation outline");
+        nav.ivars().replace(Some(Box::new(hit)));
     }
     pub fn menu(&self, menu: &Obj) {
         self.source.ivars().table.replace(Some(self.view.clone()));
