@@ -157,6 +157,12 @@ impl App {
                 d.tick("trust", "首次打开时确认是否信任仓库的配置和钩子", cfg.confirm_trust);
                 d.tick("resetTrust", "清除已保存的信任记录", false);
                 d.heading("差异与历史");
+                d.choose(
+                    "diffMode",
+                    "差异显示",
+                    &["统一差异", "左右对照"],
+                    usize::from(cfg.side_by_side),
+                );
                 d.field("lines", "上下文行数", &cfg.context.to_string());
                 d.field("font", "差异字体大小", &cfg.font_size.to_string());
                 d.tick("spaces", "比较时忽略空白更改", cfg.ignore_spaces);
@@ -215,6 +221,7 @@ impl App {
                     }
                 }
                 cfg.visible_spaces = d.on("whitespace");
+                cfg.side_by_side = d.idx("diffMode") == 1;
                 cfg.wrap_diff = d.on("wrap");
                 cfg.ignore_spaces = d.on("spaces");
                 cfg.remote_branches = d.on("remote");

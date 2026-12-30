@@ -280,6 +280,7 @@ impl App {
             && let Some(previous) = &old.rendered_diff
             && let Some(next) = &self.layout.rendered_diff
             && std::rc::Rc::ptr_eq(previous, next)
+            && old.split_diff == self.layout.split_diff
             && let Some(t) = self.layout.tables.get("diff")
         {
             t.select(&old.selected("diff"), false);

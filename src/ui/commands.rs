@@ -967,18 +967,14 @@ impl App {
             .collect()
     }
     pub fn diff_selection(&self) -> std::collections::BTreeSet<usize> {
-        let selected =
-            self.layout.selected("diff").into_iter().collect::<std::collections::BTreeSet<_>>();
-        let hunks = self.s.patch.lines.iter().any(|l| l.kind == gitaa::vcs::patch::LineKind::Hunk);
-        self.s
-            .patch
-            .lines
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| !hunks || l.kind != gitaa::vcs::patch::LineKind::Meta)
-            .enumerate()
-            .filter(|(row, _)| selected.contains(row))
-            .map(|(_, v)| v.0)
+        if !self.layout.rendered_diff.as_ref().is_some_and(|p| Rc::ptr_eq(p, &self.s.patch)) {
+            return Default::default();
+        }
+        self.layout
+            .selected("diff")
+            .into_iter()
+            .filter_map(|row| self.layout.diff_rows.get(row))
+            .flat_map(|row| row.indices())
             .collect()
     }
 }

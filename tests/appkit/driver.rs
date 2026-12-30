@@ -391,7 +391,7 @@ fn inspect(app: &App, name: &str) {
             let row:Rect=send!(t.view,rectOfRow:idx);
             h=h.max(row.size.height)
         }
-        json!({"left":t.origin().x,"height":h,"width":t.view.w(),"count":count,"wrap":app.cfg.wrap_diff})
+        json!({"left":t.origin().x,"height":h,"width":t.view.w(),"count":count,"wrap":app.cfg.wrap_diff,"split":app.layout.split_diff})
     });
     let mut report = json!({"name":name,"page":format!("{:?}",app.page),"frames":frames,"size":[root.w(),root.h()],
         "branch":s.snapshot.branch,"files":s.snapshot.files.len(),"staged":s.snapshot.count(true),"pending":s.snapshot.count(false),

@@ -12,6 +12,8 @@ pub struct ProgressView {
 #[derive(Default)]
 pub struct Layout {
     pub rendered_diff: Option<std::rc::Rc<gitaa::vcs::patch::Patch>>,
+    pub diff_rows: std::rc::Rc<Vec<gitaa::vcs::patch::DiffRow>>,
+    pub split_diff: bool,
     pub fields: HashMap<String, Obj>,
     pub tables: HashMap<String, Table>,
     pub splits: Vec<(String, Obj, bool)>,

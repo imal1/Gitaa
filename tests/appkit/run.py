@@ -2655,6 +2655,107 @@ def system_git_flow_release_and_tracking():
 
 
 @test
+def side_by_side_diff():
+    p = init("side-by-side")
+    text = "# Gitaa\n第一行\n第二行\n额外内容\ngamma\n"
+    (p / "README.md").write_text(text)
+    r = run(
+        "side-by-side",
+        p,
+        [
+            "status",
+            select("pending", 0),
+            select("diff", 2),
+            show("unified"),
+            {"fields": {"diffMode": 1}, "cmd": "diffMode"},
+            shot("split"),
+            select("diff", 2, 3),
+            {"copyFrom": "diff", "expected": "-alpha\n-beta\n+第一行\n+第二行"},
+            select("diff", 2),
+            {"copyFrom": "diff", "expected": "-alpha\n+第一行"},
+            "showSpaces",
+            "theme:dark",
+            shot("dark"),
+            "applyLines",
+            show("staged"),
+            select("staged", 0),
+            "dismiss",
+            shot("index"),
+        ],
+    )
+    assert not r["unified"]["diffView"]["split"] and r["unified"]["diffView"]["count"] == 8
+    assert r["split"]["diffView"]["split"] and r["split"]["diffView"]["count"] == 6
+    assert not r["split"]["diffRows"] and r["dark"]["diffRows"] == [2]
+    assert r["staged"]["staged"] == 1 and r["index"]["diff"] == 2
+    assert git(p, "show", ":README.md") == "# Gitaa\n第一行\nbeta\ngamma"
+    assert (p / "README.md").read_text() == text
+    r = run(
+        "side-by-side-reopen",
+        p,
+        [
+            "status",
+            select("staged", 0),
+            show("persisted"),
+            select("diff", 0),
+            "mouse.diff:0",
+            show("unstaged"),
+            select("pending", 0),
+            select("diff", 3),
+            "diffMode:unified",
+            show("cleared"),
+            "diffMode:split",
+            select("diff", 4),
+            {"copyFrom": "diff", "expected": "+额外内容"},
+            act("discardLines", {"title": "确认反向应用", "answer": 1}),
+            select("diff", 0),
+            "applyHunk",
+            show("all"),
+        ],
+        config="side-by-side",
+    )
+    assert r["persisted"]["diffView"]["split"] and r["unstaged"]["staged"] == 0
+    assert not r["cleared"]["diffRows"] and not r["cleared"]["diffView"]["split"]
+    assert r["all"]["pending"] == 0 and git(p, "show", ":README.md") == text.rstrip()
+    assert (p / "README.md").read_text() == text
+
+
+@test
+def split_history_wrap_and_binary_preview():
+    p = init("split-history")
+    long = "修改后\t" + "长文本 👩‍💻 " * 50
+    (p / "README.md").write_text(f"# Gitaa\n{long}\nbeta\ngamma\n")
+    (p / "data.bin").write_bytes(b"\0\xff00")
+    commit(p, "对照查看")
+    r = run(
+        "split-history",
+        p,
+        [
+            {"file": "README.md"},
+            "diffMode:split",
+            shot("history"),
+            {"offsetX": 185},
+            shot("scrolled"),
+            select("diff", 2),
+            "wrapDiff",
+            shot("wrapped"),
+            {"copyFrom": "diff", "expected": f"-alpha\n+{long}"},
+            {"split": "diff", "at": 770},
+            shot("narrow"),
+            {"file": "data.bin"},
+            show("binary"),
+            {"file": "README.md"},
+            "expand",
+            shot("expanded"),
+        ],
+    )
+    assert r["history"]["diffView"]["split"] and r["scrolled"]["diffView"]["left"] >= 180
+    assert r["wrapped"]["diffView"]["height"] > 70 and r["wrapped"]["diffView"]["left"] == 0
+    assert r["narrow"]["diffView"]["height"] > r["wrapped"]["diffView"]["height"]
+    assert "diff" not in r["binary"]["frames"] and "diffMode" not in r["binary"]["frames"]
+    assert r["expanded"]["fullDiff"] and r["expanded"]["diffView"]["split"]
+
+
+@test
 def wrap_wide_diff_without_changing_lines():
     p = init("long-row")
     line = "new\t" + "这是一个包含空格的长行。👩‍💻" * 25

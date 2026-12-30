@@ -24,6 +24,19 @@ pub struct Patch {
     pub binary: bool,
     pub truncated: bool,
 }
+
+/// A displayed row points into the original patch. Shared context is copied
+/// once, while a paired replacement selects both sides in patch order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiffRow {
+    pub old: Option<usize>,
+    pub new: Option<usize>,
+}
+impl DiffRow {
+    pub fn indices(self) -> impl Iterator<Item = usize> {
+        self.old.into_iter().chain(self.new.filter(|_| self.old != self.new))
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Apply {
     Stage,
@@ -120,6 +133,48 @@ impl Patch {
             .filter(|(_, l)| matches!(l.kind, LineKind::Added | LineKind::Deleted))
             .map(|(i, _)| i)
     }
+    pub fn display_rows(&self, split: bool) -> Vec<DiffRow> {
+        let hunks = self.lines.iter().any(|l| l.kind == LineKind::Hunk);
+        let mut rows = Vec::with_capacity(self.lines.len());
+        let kind = |i: usize| self.lines.get(i).map(|l| l.kind);
+        let mut i = 0;
+        while let Some(line) = kind(i) {
+            if hunks && line == LineKind::Meta {
+                i += 1;
+                continue;
+            }
+            if !split || !hunks || !matches!(line, LineKind::Deleted | LineKind::Added) {
+                let shared = split && hunks && matches!(line, LineKind::Context | LineKind::Note);
+                rows.push(DiffRow { old: Some(i), new: shared.then_some(i) });
+                i += 1;
+                continue;
+            }
+            // Zip only the adjacent -/+ runs. A missing final newline belongs
+            // to the preceding side and must not break a replacement pair.
+            let mut pair = rows.len();
+            while kind(i) == Some(LineKind::Deleted) {
+                rows.push(DiffRow { old: Some(i), new: None });
+                i += 1;
+            }
+            let old_note = (kind(i) == Some(LineKind::Note)).then_some(i);
+            i += usize::from(old_note.is_some());
+            while kind(i) == Some(LineKind::Added) {
+                if let Some(row) = rows.get_mut(pair) {
+                    row.new = Some(i);
+                } else {
+                    rows.push(DiffRow { old: None, new: Some(i) });
+                }
+                pair += 1;
+                i += 1;
+            }
+            let new_note = (kind(i) == Some(LineKind::Note)).then_some(i);
+            i += usize::from(new_note.is_some());
+            if old_note.is_some() || new_note.is_some() {
+                rows.push(DiffRow { old: old_note, new: new_note });
+            }
+        }
+        rows
+    }
     pub fn hunk(&self, n: usize) -> BTreeSet<usize> {
         let Some(start) = (0..=n.min(self.lines.len().saturating_sub(1)))
             .rev()
@@ -135,6 +190,14 @@ impl Patch {
     // A partial patch must describe the side git-apply will *read*. Unselected
     // source lines become context; unselected destination lines disappear.
     pub fn select(&self, selected: &BTreeSet<usize>, mode: Apply) -> Result<Vec<u8>> {
+        self.select_for_view(selected, mode, false)
+    }
+    pub fn select_for_view(
+        &self,
+        selected: &BTreeSet<usize>,
+        mode: Apply,
+        split: bool,
+    ) -> Result<Vec<u8>> {
         if self.truncated || self.binary {
             return Err("二进制或截断的差异只能整文件处理".into());
         }
@@ -174,6 +237,25 @@ impl Patch {
         let old = old.ok_or("无法解析源路径")?;
         let new = new.ok_or("无法解析目标路径")?;
         let all = self.changes().all(|i| selected.contains(&i));
+        // Unified patches group deletions before additions. For a partial
+        // replacement, emit each pair before the next unselected context line,
+        // or replacing A in [A, B] with X would stage [B, X].
+        let order = (split && !all).then(|| {
+            let mut order: Vec<_> = (0..header).collect();
+            for i in self.display_rows(true).into_iter().flat_map(DiffRow::indices) {
+                if self.lines[i].kind == LineKind::Note {
+                    continue;
+                }
+                order.push(i);
+                if self.lines.get(i + 1).is_some_and(|l| l.kind == LineKind::Note) {
+                    order.push(i + 1);
+                }
+            }
+            order
+        });
+        if order.as_ref().is_some_and(|indices| indices.len() != self.lines.len()) {
+            return Err("差异中包含无法配对的行，请刷新后重试。".into());
+        }
         let convert = |s: &[u8], prefix: &[u8], letter: u8| -> Result<Vec<u8>> {
             let mut result = prefix.to_vec();
             let mut path = s[4..].to_vec();
@@ -221,8 +303,9 @@ impl Patch {
             let mut kept = false;
             i += 1;
             while i < self.lines.len() && self.lines[i].kind != LineKind::Hunk {
-                let line = self.line(i);
-                let kind = self.lines[i].kind;
+                let idx = order.as_ref().map_or(i, |rows| rows[i]);
+                let line = self.line(idx);
+                let kind = self.lines[idx].kind;
                 if kind == LineKind::Note {
                     if kept {
                         content.extend_from_slice(line)
@@ -231,7 +314,7 @@ impl Patch {
                     continue;
                 }
                 let change = matches!(kind, LineKind::Added | LineKind::Deleted);
-                let include = change && selected.contains(&i);
+                let include = change && selected.contains(&idx);
                 used |= include;
                 let source_side = if reverse { LineKind::Added } else { LineKind::Deleted };
                 kept = !change || include || kind == source_side;

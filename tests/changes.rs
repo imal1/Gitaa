@@ -87,6 +87,81 @@ fn separated_hunks_and_no_final_newline() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "Y\na\nb\nc\nd\ne\nf\ng\nh\ni\nJ");
 }
 #[test]
+fn split_diff_pairs_only_adjacent_changes_and_preserves_line_numbers() {
+    let raw = b"--- a/f\n+++ b/f\n@@ -1,4 +1,4 @@\n a\n-b\n-c\n+B\n d\n+e\n@@ -20 +20 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n";
+    let patch = Patch::parse(raw.to_vec(), false);
+    let rows = patch.display_rows(true);
+    let indices: Vec<_> = rows.iter().map(|r| (r.old, r.new)).collect();
+    assert_eq!(
+        indices,
+        [
+            (Some(2), None),
+            (Some(3), Some(3)),
+            (Some(4), Some(6)),
+            (Some(5), None),
+            (Some(7), Some(7)),
+            (None, Some(8)),
+            (Some(9), None),
+            (Some(10), Some(12)),
+            (Some(11), Some(13)),
+        ]
+    );
+    assert_eq!(rows[1].indices().count(), 1);
+    assert_eq!(patch.lines[rows[4].old.unwrap()].old, Some(4));
+    assert_eq!(patch.lines[rows[4].new.unwrap()].new, Some(3));
+    assert_eq!(patch.lines[rows[7].new.unwrap()].new, Some(20));
+    assert_eq!(patch.display_rows(false).len(), 12);
+    let all: BTreeSet<_> = rows.iter().flat_map(|r| r.indices()).collect();
+    assert_eq!(all, (2..14).collect());
+    assert!(Patch::default().display_rows(true).is_empty());
+}
+
+#[test]
+fn split_diff_partial_stage_unstage_discard_keep_other_pairs_in_place() {
+    for (before, after) in [("abc", "WXYZ"), ("abcd", "XYZ")] {
+        let f = Fixture::new();
+        let path = f.0.join("f");
+        let content = |s: &str| {
+            format!("begin\n{}end\n", s.chars().map(|c| format!("{c}\n")).collect::<String>())
+        };
+        fs::write(&path, content(before)).unwrap();
+        f.git(&["add", "."]);
+        f.git(&["commit", "-qm", "base"]);
+        fs::write(&path, content(after)).unwrap();
+        let patch = f.patch(&["diff"]);
+        let rows = patch.display_rows(true);
+        let replace = |source: &str, target: &str, mask: usize| {
+            let s = (0..4)
+                .filter_map(|i| {
+                    let text = if mask & (1 << i) == 0 { source } else { target };
+                    text.chars().nth(i)
+                })
+                .collect::<String>();
+            content(&s)
+        };
+        for mask in 1..16 {
+            let selected: BTreeSet<_> =
+                (0..4).filter(|i| mask & (1 << i) != 0).flat_map(|i| rows[i + 2].indices()).collect();
+            let apply = |mode: Apply| {
+                let bytes = patch.select_for_view(&selected, mode, true).unwrap();
+                f.run(mode.command(bytes));
+            };
+            f.git(&["reset", "-q", "HEAD", "--", "f"]);
+            apply(Apply::Stage);
+            assert_eq!(f.git(&["show", ":f"]), replace(before, after, mask).trim_end());
+            assert_eq!(fs::read_to_string(&path).unwrap(), content(after));
+            f.git(&["add", "f"]);
+            apply(Apply::Unstage);
+            assert_eq!(f.git(&["show", ":f"]), replace(after, before, mask).trim_end());
+            assert_eq!(fs::read_to_string(&path).unwrap(), content(after));
+            apply(Apply::Discard);
+            assert_eq!(fs::read_to_string(&path).unwrap(), replace(after, before, mask));
+            fs::write(&path, content(after)).unwrap();
+        }
+    }
+}
+
+#[test]
 fn new_file_partial_unstage() {
     let f = Fixture::new();
     fs::write(f.0.join("new"), "a\nb\nc\n").unwrap();

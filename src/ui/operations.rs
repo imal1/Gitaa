@@ -202,6 +202,15 @@ impl App {
                     cmd,
                     &[
                         (
+                            if self.cfg.side_by_side { "统一差异" } else { "✓ 统一差异" },
+                            "diffMode:unified",
+                        ),
+                        (
+                            if self.cfg.side_by_side { "✓ 左右对照" } else { "左右对照" },
+                            "diffMode:split",
+                        ),
+                        ("-", ""),
+                        (
                             if self.cfg.ignore_spaces { "✓ 忽略空白" } else { "忽略空白" },
                             "ignoreSpaces",
                         ),
@@ -219,6 +228,13 @@ impl App {
                         ("复制所选行", "copyLines"),
                     ],
                 );
+                Ok(())
+            }
+            "diffMode" => {
+                self.cfg.side_by_side =
+                    if arg.is_empty() { self.layout.choice("diffMode") == 1 } else { arg == "split" };
+                self.needs_redraw = true;
+                self.save();
                 Ok(())
             }
             "wrapDiff" => {
@@ -335,7 +351,7 @@ impl App {
         {
             return Ok(());
         }
-        let bytes = self.s.patch.select(&selection, mode)?;
+        let bytes = self.s.patch.select_for_view(&selection, mode, self.layout.split_diff)?;
         let raw = self.s.patch.raw.clone();
         self.tasks.submit(Slot::Write, "应用差异", self.runner(), move |r| {
             let now = repo::diff(r, &repo, &file, &source)?;
