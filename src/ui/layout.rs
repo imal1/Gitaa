@@ -17,6 +17,8 @@ pub struct Layout {
     pub fields: HashMap<String, Obj>,
     pub tables: HashMap<String, Table>,
     pub splits: Vec<(String, Obj, bool)>,
+    // Required and available heights at construction, before NSSplitView resizes.
+    staging_heights: Option<(f64, f64)>,
     pub progress_views: Vec<ProgressView>,
 }
 pub fn bounds(key: &str, total: f64) -> (f64, f64) {
@@ -73,6 +75,25 @@ impl Layout {
             }
         }
     }
+    pub fn fit_staging(&mut self, previous: &Self) {
+        let Some((_, split, _)) = self.splits.iter().find(|(key, ..)| key == "fluid") else {
+            return;
+        };
+        // Measure the expanded outline, including shared directories only once.
+        let table = &self.tables["staged"];
+        let rows: isize = send!(table.view, numberOfRows);
+        let height: f64 = send!(table.view, rowHeight);
+        let needed = 36. + rows as f64 * height;
+        let total = split.h();
+        self.staging_heights = Some((needed, total));
+        // split() already restored the dragged position. Keep it on unrelated redraws.
+        if self.staging_heights == previous.staging_heights {
+            return;
+        }
+        let (lo, hi) = bounds("fluid", total);
+        let pos = needed.clamp(0.18 * total, 0.78 * total).round().clamp(lo, hi);
+        set!(split,setPosition:pos,ofDividerAtIndex:0isize);
+    }
     pub fn split(
         &mut self,
         parent: &Obj,
@@ -93,7 +114,7 @@ impl Layout {
         let label = match key {
             "sidebar" => "侧边栏宽度",
             "diff" => "文件列表与差异",
-            "stage" => "暂存与未暂存文件",
+            "stage" | "fluid" => "暂存与未暂存文件",
             "log" => "历史与提交详情",
             "details" => "提交说明与文件",
             _ => key,

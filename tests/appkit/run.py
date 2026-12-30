@@ -1802,6 +1802,70 @@ def combined_partial_and_fluid_staging():
 
 
 @test
+def fluid_staging_preserves_dragged_divider():
+    p = init("fluid-tree")
+    file = p / "src" / "features" / "editor" / "model" / "entry.txt"
+    file.parent.mkdir(parents=True)
+    file.write_text("staged content\n")
+    git(p, "add", file)
+    r = run(
+        "fluid-tree",
+        p,
+        [
+            select("log", 0),
+            shot("initial"),
+            {"split": "fluid", "at": 205},
+            show("dragged"),
+            select("staged", 4),
+            "refresh",
+            {"wait": 10},
+            shot("refreshed"),
+            "status",
+            {"split": "fluid", "at": 315},
+            show("statusDrag"),
+            {"write": "changed.txt"},
+            {"wait": 14},
+            show("watched"),
+            "refresh",
+            show("statusRefresh"),
+            "unstageAll",
+            show("empty"),
+            "stageAll",
+            shot("restaged"),
+            {"resize": [1183, 790]},
+            "refresh",
+            show("short"),
+            {"fields": {"tree": 4}, "cmd": "tree"},
+            show("flat"),
+            {"fields": {"tree": 1}, "cmd": "tree"},
+            {"split": "stage", "at": 265},
+            show("manual"),
+            "refresh",
+            show("manualRefresh"),
+        ],
+        settings={"tree": True, "staging_mode": 2},
+    )
+
+    def height(name):
+        return r[name]["frames"]["staged"][3]
+
+    assert r["initial"]["work"] and r["initial"]["staged"] == 1
+    assert height("dragged") > height("initial") >= 5 * 30
+    assert r["refreshed"]["selected"] == [str(file.relative_to(p))]
+    assert abs(height("refreshed") - height("dragged")) <= 1
+    assert r["watched"]["pending"] == 1
+    assert r["watched"]["selected"] == r["refreshed"]["selected"]
+    assert abs(height("watched") - height("statusDrag")) <= 1
+    assert abs(height("statusRefresh") - height("statusDrag")) <= 1
+    assert r["empty"]["staged"] == 0 and height("empty") < height("statusDrag")
+    assert r["restaged"]["staged"] == 2 and height("restaged") >= 6 * 30
+    assert height("short") >= 6 * 30
+    assert 2 * 30 <= height("flat") < height("restaged")
+    assert abs(height("manualRefresh") - height("manual")) <= 1
+    assert git(p, "show", ":src/features/editor/model/entry.txt") == "staged content"
+
+
+@test
 def drag_stage_and_unstage():
     p = init("drag")
     sub = p / "文档"
@@ -2990,6 +3054,49 @@ def side_by_side_diff():
     assert not r["cleared"]["diffRows"] and not r["cleared"]["diffView"]["split"]
     assert r["all"]["pending"] == 0 and git(p, "show", ":README.md") == text.rstrip()
     assert (p / "README.md").read_text() == text
+
+
+@test
+def horizontal_scroll_keeps_diff_columns_pinned():
+    p = init("scroll-diff")
+    old = "const previous = " + "value." * 19 + "OLD_END"
+    new = "const current = " + "value." * 19 + "NEW_END"
+    path = p / "README.md"
+    path.write_text(f"title\n{old}\n" + "context\n" * 15 + "old\n")
+    commit(p, "two hunks")
+    path.write_text(f"title\n{new}\n" + "context\n" * 15 + "new\n")
+    r = run(
+        "pinned-diff",
+        p,
+        [
+            "status",
+            "diffMode:split",
+            show("start"),
+            {"offsetX": 180, "checkPinned": True},
+            show("middle"),
+            {"offsetX": 99999, "checkPinned": True},
+            shot("end"),
+            {"resize": [1183, 770]},
+            {"offsetX": 0, "checkPinned": True},
+            show("resized"),
+            "diffMode:unified",
+            {"offsetX": 180, "checkPinned": True},
+            shot("unified"),
+            "diffMode:split",
+            {"offsetX": 99999},
+            select("diff", 0),
+            "mouse.diff:0",
+            show("staged"),
+        ],
+    )
+    assert r["start"]["diffView"]["split"] and r["start"]["diffView"]["left"] == 0
+    assert r["end"]["diffView"]["left"] > r["middle"]["diffView"]["left"] >= 179
+    assert r["resized"]["frames"]["diff"][2] < r["end"]["frames"]["diff"][2]
+    assert r["resized"]["diffView"]["left"] == 0
+    assert not r["unified"]["diffView"]["split"]
+    assert r["staged"]["staged"] == r["staged"]["pending"] == 1
+    assert git(p, "show", ":README.md").endswith("context\nold")
+    assert new in git(p, "show", ":README.md")
 
 
 @test

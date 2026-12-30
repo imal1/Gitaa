@@ -22,6 +22,11 @@ def production_rust(text):
     # adapter hooks in the real AppKit event loop. Reject unfamiliar test
     # blocks instead of silently counting new test code as production.
     text = re.sub(r"#\[cfg\(test\)\]\s*testing::\w+\(\);?", "", text)
+    # Test-only drawRect: coverage on the AppKit canvas.
+    text = re.sub(r"#\[cfg\(test\)\]\s*last_draw: std::cell::Cell<Option<Rect>>,", "", text)
+    text = re.sub(
+        r"#\[cfg\(test\)\]\s*self\.ivars\(\)\.last_draw\.set\(Some\(_dirty\)\);", "", text
+    )
     text = re.sub(
         r'(?m)^[ \t]*#\[cfg\((?:test|all\(test,\s*target_os\s*=\s*"macos"\))\)\]\s*'
         r'#\[path\s*=\s*"[^"]+/tests/[^"]+"\]\s*mod\s+\w+;',
@@ -30,7 +35,8 @@ def production_rust(text):
     )
     text = re.sub(
         r"(?ms)^(?P<indent>[ \t]*)#\[cfg\(test\)\]\s*"
-        r"(?:if\b[^{}]*?super::testing::[^{}]*|pub fn count\([^{}]*)\{[^{}]*\n(?P=indent)\}",
+        r"(?:if\b[^{}]*?super::testing::[^{}]*|pub fn (?:count|take_last_draw)\([^{}]*)"
+        r"\{[^{}]*\n(?P=indent)\}",
         "",
         text,
     )

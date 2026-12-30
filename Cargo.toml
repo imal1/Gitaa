@@ -1,6 +1,6 @@
 [package]
 name = "gitaa"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 rust-version = "1.88"
 description = "Native macOS Git and Mercurial client"

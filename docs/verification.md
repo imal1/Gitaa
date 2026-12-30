@@ -45,6 +45,8 @@ python3 -B tests/deliver.py --checks target/checks --launch target/launch --rebu
 - `double_click_branch_checkout` 向侧栏发送原生鼠标事件，核对取消、确认、当前分支、嵌套远程分支、本地跟踪关系与未提交修改。
 - `grouped_settings_and_shortcuts` 覆盖无仓库、工具栏、分区、独立子窗口、输入校验、取消、重启与切换仓库。外部比较测试用临时可执行文件读取两侧内容，检查 Git 工作区、索引、首次提交、历史、未跟踪文件与 Mercurial 工作区和历史，另测旧名称、特殊字符路径、程序退出失败和路径失效。
 - `side_by_side_diff` 和 `split_history_wrap_and_binary_preview` 检查布局、切换、复制、滚动和选行。Rust 测试对不等长变更组合、多块替换和无末行换行符运行真实的 Git 暂存、取消暂存与丢弃。
+- `horizontal_scroll_keeps_diff_columns_pinned` 在截图前检查统一与左右视图横向滚动后的实际重绘范围，再核对暂存块只写入选中的差异块。
+- `fluid_staging_preserves_dragged_divider` 用四层目录复现自动分栏，检查历史未提交行与文件状态页的拖动、选择、外部修改和手动刷新，再验证取消暂存、重新暂存和切换布局时的高度。
 - `github_release_update_check_and_download` 和 `update_private_release_uses_fixed_gh_api_and_respects_opt_out` 检查同版本、更新可用、无正式版、授权、限流、无效响应、下载摘要和关闭 GitHub CLI 的行为。
 
 ## 入口核对清单

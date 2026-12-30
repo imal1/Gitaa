@@ -269,6 +269,7 @@ impl App {
             content.resize(FILL);
             root.add(&content);
             self.workspace(&content);
+            self.layout.fit_staging(&old);
         } else {
             let content = self.pal.surface(&root, content_rect, self.pal.paper, FILL);
             if matches!(self.page, Page::Local | Page::Remote) {
