@@ -57,6 +57,10 @@ tests = load(args.checks / "tests.json")
 require(tests and all(t["status"] == "passed" for t in tests), "Incomplete tests")
 required_ui = {
     "history_and_diff",
+    "menu_bar_and_window",
+    "menu_bar_open_repositories",
+    "menu_bar_untrusted_repository",
+    "menu_bar_mixed_repositories",
     "horizontal_scroll_keeps_diff_columns_pinned",
     "fluid_staging_preserves_dragged_divider",
     "local_repository_views",
