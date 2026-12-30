@@ -1802,6 +1802,66 @@ def combined_partial_and_fluid_staging():
 
 
 @test
+def fluid_staging_preserves_dragged_divider():
+    p = init("fluid-tree")
+    file = p / "src" / "features" / "editor" / "model" / "entry.txt"
+    file.parent.mkdir(parents=True)
+    file.write_text("staged content\n")
+    git(p, "add", file)
+    r = run(
+        "fluid-tree",
+        p,
+        [
+            select("log", 0),
+            shot("initial"),
+            {"split": "fluid", "at": 205},
+            show("dragged"),
+            select("staged", 4),
+            "refresh",
+            {"wait": 10},
+            shot("refreshed"),
+            "status",
+            {"split": "fluid", "at": 315},
+            show("statusDrag"),
+            {"write": "changed.txt"},
+            {"wait": 14},
+            show("watched"),
+            "refresh",
+            show("statusRefresh"),
+            "unstageAll",
+            show("empty"),
+            "stageAll",
+            shot("restaged"),
+            {"fields": {"tree": 4}, "cmd": "tree"},
+            show("flat"),
+            {"fields": {"tree": 1}, "cmd": "tree"},
+            {"split": "stage", "at": 265},
+            show("manual"),
+            "refresh",
+            show("manualRefresh"),
+        ],
+        settings={"tree": True, "staging_mode": 2},
+    )
+
+    def height(name):
+        return r[name]["frames"]["staged"][3]
+
+    assert r["initial"]["work"] and r["initial"]["staged"] == 1
+    assert height("dragged") > height("initial") >= 5 * 30
+    assert r["refreshed"]["selected"] == [str(file.relative_to(p))]
+    assert abs(height("refreshed") - height("dragged")) <= 1
+    assert r["watched"]["pending"] == 1
+    assert r["watched"]["selected"] == r["refreshed"]["selected"]
+    assert abs(height("watched") - height("statusDrag")) <= 1
+    assert abs(height("statusRefresh") - height("statusDrag")) <= 1
+    assert r["empty"]["staged"] == 0 and height("empty") < height("statusDrag")
+    assert r["restaged"]["staged"] == 2 and height("restaged") >= 6 * 30
+    assert 2 * 30 <= height("flat") < height("restaged")
+    assert abs(height("manualRefresh") - height("manual")) <= 1
+    assert git(p, "show", ":src/features/editor/model/entry.txt") == "staged content"
+
+
+@test
 def drag_stage_and_unstage():
     p = init("drag")
     sub = p / "文档"

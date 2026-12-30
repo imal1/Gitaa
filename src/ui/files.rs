@@ -471,20 +471,8 @@ impl App {
             }
             return;
         }
-        let automatic = git && self.cfg.staging_mode == 2;
-        let fraction = if automatic {
-            let n = files.iter().filter(|f| f.staged()).count() as f64;
-            ((36. + 30. * n) / list.h().max(1.)).clamp(0.18, 0.78)
-        } else {
-            self.fraction("stage", 0.46)
-        };
-        let (up, down) = self.layout.split(
-            &list,
-            list.bounds(),
-            if automatic { "fluid" } else { "stage" },
-            false,
-            fraction,
-        );
+        let key = if git && self.cfg.staging_mode == 2 { "fluid" } else { "stage" };
+        let (up, down) = self.layout.split(&list, list.bounds(), key, false, self.fraction(key, 0.46));
         for (host, staged) in [(&up, true), (&down, false)] {
             let entries = files
                 .iter()

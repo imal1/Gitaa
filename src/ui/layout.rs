@@ -73,6 +73,28 @@ impl Layout {
             }
         }
     }
+    pub fn fit_staging(&self, previous: &Self) {
+        let Some((_, split, _)) = self.splits.iter().find(|(key, ..)| key == "fluid") else {
+            return;
+        };
+        // Measure the expanded outline, including shared directories only once.
+        let content = |layout: &Self| {
+            let table = &layout.tables["staged"];
+            let rows: isize = send!(table.view, numberOfRows);
+            let height: f64 = send!(table.view, rowHeight);
+            (rows, height, table.outline, layout.tables.contains_key("log"))
+        };
+        let current = content(self);
+        // split() already restored the dragged position. Keep it on unrelated redraws.
+        if previous.splits.iter().any(|(key, ..)| key == "fluid") && content(previous) == current {
+            return;
+        }
+        let total = split.h();
+        let (lo, hi) = bounds("fluid", total);
+        let needed = 36. + current.0 as f64 * current.1;
+        let pos = needed.clamp(0.18 * total, 0.78 * total).round().clamp(lo, hi);
+        set!(split,setPosition:pos,ofDividerAtIndex:0isize);
+    }
     pub fn split(
         &mut self,
         parent: &Obj,
@@ -93,7 +115,7 @@ impl Layout {
         let label = match key {
             "sidebar" => "侧边栏宽度",
             "diff" => "文件列表与差异",
-            "stage" => "暂存与未暂存文件",
+            "stage" | "fluid" => "暂存与未暂存文件",
             "log" => "历史与提交详情",
             "details" => "提交说明与文件",
             _ => key,
