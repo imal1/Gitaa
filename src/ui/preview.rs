@@ -157,7 +157,7 @@ impl App {
                 };
                 let group = id.bytes().fold(0usize, |v, c| v + usize::from(c)) % color.len();
                 if on {
-                    p.highlight(r, p.select)
+                    p.selection(r)
                 } else {
                     p.highlight(rect(0., 0., 270., h), color[group]);
                 }

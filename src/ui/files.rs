@@ -846,7 +846,7 @@ impl App {
                 let h = r.size.height;
                 let w = r.size.width;
                 if on {
-                    p.highlight(r, p.select);
+                    p.selection(r);
                 }
                 let f = &rows[i];
                 let staged = staged || combined && f.staged();
@@ -1291,7 +1291,7 @@ impl App {
                 let (left, visible) = viewport.get();
                 if l.kind == LineKind::Hunk {
                     if on {
-                        p.highlight(r, p.select);
+                        p.selection(rect(left, 0., visible, h));
                     } else {
                         fill_alpha(r, p.blue, if p.dark { 0.14 } else { 0.07 });
                     }
@@ -1323,7 +1323,7 @@ impl App {
                     return;
                 }
                 if on {
-                    p.highlight(r, p.select);
+                    p.selection(rect(left, 0., visible, h));
                 } else {
                     match l.kind {
                         LineKind::Added => p.highlight(r, p.added),
@@ -1353,10 +1353,10 @@ impl App {
                 };
                 draw_syntax_line(code_rect, &code, &face, p, wrap, line_h, left);
                 // Line-number gutter pinned to viewport left.
-                let gutter_color = if on { p.select } else { p.soft };
-                fill_alpha(rect(left, 0., gutter, h), gutter_color, p.content_opacity());
                 if on {
-                    fill(rect(left, 0., 3., h), p.blue);
+                    round(rect(left + 6., 4., 3., h - 8.), 1.5, p.blue);
+                } else {
+                    fill_alpha(rect(left, 0., gutter, h), p.soft, p.content_opacity());
                 }
                 for (j, v) in [l.old, l.new].into_iter().enumerate() {
                     if let Some(n) = v {

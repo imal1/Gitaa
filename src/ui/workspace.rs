@@ -606,7 +606,7 @@ impl App {
             move |i, r, on| {
                 let h = r.size.height;
                 if on {
-                    p.highlight(r, p.select)
+                    p.selection(r)
                 } else if i % 2 == 1 && i < count {
                     fill_alpha(r, p.row_alt(), p.content_opacity())
                 }

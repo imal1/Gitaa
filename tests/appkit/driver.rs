@@ -329,6 +329,35 @@ fn coords(view: &Obj, root: &Obj) -> Value {
     let r: Rect = send!(view,convertRect:view.bounds(),toView:&**root);
     json!([r.origin.x, r.origin.y, r.size.width, r.size.height])
 }
+fn check_rounded_selection(view: &Obj, key: &str) {
+    let style: isize = send!(view, selectionHighlightStyle);
+    if style != -1 {
+        fail(&format!("rectangular system highlight behind {key}"))
+    }
+    let row: isize = send!(view, selectedRow);
+    if row < 0 {
+        fail(&format!("no selection in {key}"))
+    }
+    let cell: Obj = send!(view,viewAtColumn:0isize,row:row,makeIfNecessary:true);
+    let bounds = cell.bounds();
+    let rep: Obj = send!(cell,bitmapImageRepForCachingDisplayInRect:bounds);
+    set!(cell,cacheDisplayInRect:bounds,toBitmapImageRep:&*rep);
+    let width: isize = send!(rep, pixelsWide);
+    let height: isize = send!(rep, pixelsHigh);
+    let sample = |x: f64, y: f64| {
+        let x = (x * width as f64 / bounds.size.width) as isize;
+        let y = (y * height as f64 / bounds.size.height) as isize;
+        let mut pixel = [0usize; 8];
+        set!(rep,getPixel:pixel.as_mut_ptr(),atX:x,y:y);
+        pixel
+    };
+    let middle = bounds.size.height / 2.;
+    // Inside the horizontal inset, the corner must still expose the background.
+    let edge = sample(1., middle);
+    if sample(5., middle) == edge || sample(5., 1.) != edge {
+        fail(&format!("missing rounded selection in {key}"))
+    }
+}
 fn inspect(app: &App, name: &str) {
     let root: Obj = send!(app.window, contentView);
     let mut frames = json!({});
@@ -749,6 +778,11 @@ pub fn drive(app: &mut App) -> bool {
     }
     if let Some(material) = step["checkBackdrop"].as_str() {
         check_backdrop(app, material);
+    }
+    if let Some(keys) = step["rounded"].as_array() {
+        for key in keys.iter().filter_map(Value::as_str) {
+            check_rounded_selection(&app.layout.tables[key].view, key);
+        }
     }
     if let Some(name) = step["capture"].as_str() {
         let root: Obj = send!(app.window, contentView);

@@ -9,7 +9,7 @@ use objc2::{
     rc::{Allocated, Retained},
     runtime::AnyObject,
 };
-use objc2_app_kit::{NSOutlineView, NSTableRowView};
+use objc2_app_kit::{NSOutlineView, NSTableRowView, NSTableViewSelectionHighlightStyle};
 use objc2_foundation::{NSObject, NSObjectProtocol};
 use std::{
     cell::{Cell, RefCell},
@@ -417,7 +417,8 @@ impl Table {
         set!(t,setAllowsEmptySelection:true);
         set!(t,setUsesAutomaticRowHeights:false);
         set!(t,setFocusRingType:1usize);
-        set!(t,setSelectionHighlightStyle:0isize);
+        // Our canvases paint the selection, including its transparent corners.
+        set!(t,setSelectionHighlightStyle:NSTableViewSelectionHighlightStyle::None);
         set!(t,setColumnAutoresizingStyle:1usize);
         let col: Obj = unsafe {
             let a: Allocated<AnyObject> = msg_send![class!(NSTableColumn), alloc];
