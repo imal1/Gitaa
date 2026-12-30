@@ -41,6 +41,18 @@ python3 -B tests/deliver.py --checks target/checks --launch target/launch --rebu
 
 使用 `--rebuild` 时，生成器把源码包解到独立临时目录，使用本机已缓存的 Cargo 依赖离线重建。两份应用均通过严格签名校验后，逐文件比较资源、文件清单和可执行文件。Mach-O 仅允许构建 UUID 及其所在第一页的签名摘要不一致。对照内容、差异字节数和两份摘要记录于 `dist/verification.json` 的 `rebuild`。
 
+## v0.2.3 的 macOS 检查
+
+本版针对原生界面增加以下检查。全部功能用例可用 `python3 tests/check.py --large --source target/git-course --out target/macos-checks` 复跑。先准备上文列出的工具和教程仓库，并检查报告中是否有跳过项。再用 `python3 tests/launch.py <可信的临时工作副本> --out target/macos-launch` 验证已签名 ZIP 的系统启动与会话恢复。
+
+- `history_and_diff` 从表格单元格实拍像素，比较内缩边缘、圆角和行中点，覆盖明暗外观。十万次提交用例在紧凑和常规窗口之间往返，验证历史选区仍在可视区域。
+- `double_click_branch_checkout` 向侧栏发送原生鼠标事件，核对取消、确认、当前分支、嵌套远程分支、本地跟踪关系与未提交修改。
+- `grouped_settings_and_shortcuts` 覆盖无仓库、工具栏、分区、独立子窗口、输入校验、取消、重启与切换仓库。外部比较测试用临时可执行文件读取两侧内容，检查 Git 工作区、索引、首次提交、历史、未跟踪文件与 Mercurial 工作区和历史，另测旧名称、特殊字符路径、程序退出失败和路径失效。
+- `side_by_side_diff` 和 `split_history_wrap_and_binary_preview` 检查布局、切换、复制、滚动和选行。Rust 测试对不等长变更组合、多块替换和无末行换行符运行真实的 Git 暂存、取消暂存与丢弃。
+- `github_release_update_check_and_download` 和 `update_private_release_uses_fixed_gh_api_and_respects_opt_out` 检查同版本、更新可用、无正式版、授权、限流、无效响应、下载摘要和关闭 GitHub CLI 的行为。
+
+下文的 Windows 旧版测量保留原始阈值。它要求固定的窗口尺寸、控件位置和颜色。对 v0.2.2 及本版用同一台 Mac、同一组原图和同一脚本测量，两版读数逐项一致，均有 73/304 个锚点在两点以内。由此 `--full` 会在 Windows 几何比较阶段返回失败，尚未进入后续的颜色比较。请分别记录功能测试、原生界面检查和 Windows 对照结果。
+
 ## 视觉基准
 
 1. 历史页使用 `git-course` 的 `e60682539c32606de69896fdd87094e85b459162`。本地 master 领先远端一个提交。文件状态与未提交更改页以 `19045fc605377d74e27d212f8907e9f8628f46de` 为基线，取前者的 README 内容分别放到暂存区或工作区。推送弹窗展示同一远程地址和标签选项，截图后取消。克隆页将教程 SSH 地址临时映射到本地镜像，实际执行 `git ls-remote`。目标路径使用 Mac 写法。
