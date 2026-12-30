@@ -279,6 +279,7 @@ impl App {
             }
         }
         self.status_bar(&root, foot_h);
+        self.update_menu_bar();
         if !self.notice.is_empty() {
             self.note_bar(&root, &self.notice, foot_h);
         }

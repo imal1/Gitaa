@@ -123,6 +123,7 @@ pub struct Session {
     pub nav_filter: String,
     pub collapsed: HashSet<String>,
     pub initialized: bool,
+    pub status_failed: bool,
     pub manual_focus: bool,
     pub last_log_height: f64,
     pub hg_selected: HashSet<PathBuf>,
@@ -228,6 +229,7 @@ pub struct Nav {
 }
 pub struct App {
     pub window: Obj,
+    pub(super) menu_bar: Option<super::menu_bar::MenuBar>,
     pub cfg: Config,
     pub watch: Option<super::watch::Watch>,
     pub pal: Palette,
@@ -281,6 +283,7 @@ impl App {
         let now = Instant::now();
         let mut a = Self {
             window,
+            menu_bar: None,
             cfg,
             config_valid,
             watch: None,
@@ -322,6 +325,7 @@ impl App {
             available_update: None,
         };
         a.cfg.open.retain(|p| p.is_dir());
+        a.apply_icon_placement();
         a.theme();
         menu::install(&a.cfg);
         let arg = std::env::args_os()
@@ -471,6 +475,13 @@ impl App {
         self.capture_fields();
         self.save_view();
         self.tasks.leave();
+        if let (Some(bar), Some(repo)) = (&mut self.menu_bar, &self.repo)
+            && self.cfg.menu_bar_scope == gitaa::config::MenuBarScope::Open
+            && self.s.initialized
+            && !self.s.status_failed
+        {
+            bar.overview.remember(repo, &self.s.snapshot, self.watch.take());
+        }
         self.watch = None;
         if let Some(repo) = self.repo.take() {
             self.s.page = self.page;
@@ -775,6 +786,9 @@ impl App {
             return Ok(());
         }
         self.needs_redraw = true;
+        if current && t.slot == Slot::Status {
+            self.s.status_failed = result.is_err();
+        }
         let form_matched = self.form.pending.as_ref().is_some_and(|c| t.matches_cancel(c));
         if form_matched {
             self.form.pending = None;
@@ -1259,6 +1273,11 @@ impl App {
         } else {
             self.refresh_progress_views();
         }
+        if let Some(bar) = &mut self.menu_bar
+            && bar.overview.poll(&self.cfg, &self.tasks)
+        {
+            self.update_menu_bar();
+        }
         #[cfg(test)]
         if super::testing::drive(self) {
             return;
@@ -1375,8 +1394,8 @@ impl App {
     }
     pub fn quit(&mut self) {
         if self.tasks.active().is_some_and(|t| t.slot == Slot::Write) {
+            self.show_window();
             info("操作尚未完成", "请先完成或取消进行中的仓库操作。");
-            set!(self.window,makeKeyAndOrderFront:Option::<&AnyObject>::None);
             return;
         }
         self.close();

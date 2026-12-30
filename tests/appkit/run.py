@@ -390,6 +390,255 @@ def watch_and_tabs():
 
 
 @test
+def menu_bar_and_window():
+    p = init("menu-work")
+    git(p, "switch", "-qc", "peer")
+    git(p, "commit", "--allow-empty", "-qm", "upstream")
+    git(p, "switch", "-q", "main")
+    git(p, "commit", "--allow-empty", "-qm", "local")
+    git(p, "branch", "--set-upstream-to=peer")
+    (p / ".git/info/exclude").write_text("ignored.txt\n")
+    (p / "ignored.txt").write_text("ignored\n")
+    (p / "README.md").write_text("staged\n")
+    git(p, "add", "README.md")
+    (p / "README.md").write_text("also unstaged\n")
+    settings = panel("Gitaa 设置", iconPlacement=1, menuBarSummary=True, fileFilter=4)
+    r = run(
+        "menu-bar",
+        None,
+        [
+            show("empty"),
+            {"menuBar": "打开仓库…", "dialogs": [{"title": "打开本地仓库", "path": str(p)}]},
+            act("settings", dict(settings, cancel=True)),
+            show("default"),
+            {"captureMenuBar": "icon"},
+            {"menuBar": "设置…", "dialogs": [dict(settings, capture="general")]},
+            show("summary"),
+            {"captureMenuBar": "summary"},
+            {"menuBar": "查看文件状态"},
+            {"fields": {"draft": "关窗保留草稿"}, "closeWindow": True},
+            show("closed"),
+            {"write": "new.txt"},
+            {"wait": 14},
+            show("watched"),
+            {"menuBar": "刷新仓库"},
+            show("refreshed"),
+            {"menuBar": "显示主窗口"},
+            show("restored"),
+        ],
+    )
+    assert "未打开仓库" in r["empty"]["menuBar"]["tip"]
+    assert "refresh" not in r["empty"]["menuBar"]["actions"]
+    assert r["default"]["dock"] and r["default"]["menuBar"]["template"]
+    assert not r["default"]["menuBar"]["title"] and not r["summary"]["dock"]
+    assert r["summary"]["menuBar"]["title"] == "main ±1 ↑1 ↓1"
+    assert "已暂存 1 个" in r["summary"]["menuBar"]["tip"] and r["summary"]["files"] == 2
+    assert not r["closed"]["windowVisible"] and not r["refreshed"]["windowVisible"]
+    assert r["watched"]["menuBar"]["title"] == "main ±2 ↑1 ↓1"
+    assert r["restored"]["page"] == "Status" and r["restored"]["windowVisible"]
+    assert r["restored"]["draft"] == "关窗保留草稿"
+    r = run(
+        "menu-reopen",
+        None,
+        [
+            show("saved"),
+            act("settings", panel("Gitaa 设置", iconPlacement=2)),
+            show("dockOnly"),
+            act("settings", panel("Gitaa 设置", iconPlacement=0, menuBarSummary=False)),
+            show("both"),
+            {"closeWindow": True},
+            "open_path:" + str(p),
+            show("external"),
+        ],
+        config="menu-bar",
+    )
+    assert not r["saved"]["dock"] and r["saved"]["menuBar"]["title"] == "main ±2 ↑1 ↓1"
+    assert r["dockOnly"]["dock"] and "menuBar" not in r["dockOnly"]
+    assert r["both"]["dock"] and not r["both"]["menuBar"]["title"]
+    assert r["external"]["windowVisible"]
+    failed = run(
+        "menu-error",
+        p,
+        [show("failed")],
+        settings={"paths": {"git": "/usr/bin/false"}, "menu_bar_summary": True},
+    )["failed"]["menuBar"]
+    assert failed["title"] == "!" and "无法读取仓库状态" in failed["tip"]
+    assert "refresh" in failed["actions"]
+
+
+@test
+def menu_bar_open_repositories():
+    p = init("overview-front")
+    git(p, "switch", "-qc", "peer")
+    git(p, "commit", "--allow-empty", "-qm", "upstream")
+    git(p, "switch", "-q", "main")
+    git(p, "branch", "--set-upstream-to=peer")
+    q = init("overview:lib", "dev")
+    git(q, "branch", "peer")
+    git(q, "commit", "--allow-empty", "-qm", "local")
+    git(q, "branch", "--set-upstream-to=peer")
+    conflict = init("overview-conflict")
+    git(conflict, "switch", "-qc", "topic")
+    (conflict / "README.md").write_text("topic\n")
+    commit(conflict, "topic")
+    git(conflict, "switch", "-q", "main")
+    (conflict / "README.md").write_text("main\n")
+    commit(conflict, "main")
+    try:
+        git(conflict, "merge", "topic")
+    except subprocess.CalledProcessError as error:
+        assert "CONFLICT" in error.output
+    closed = init("overview-closed")
+    (closed / "untracked").touch()
+    r = run(
+        "menu-overview",
+        p,
+        [
+            "status",
+            {"wait": 6},
+            show("all"),
+            {"fields": {"draft": "保留说明"}, "closeWindow": True},
+            {"writeTab": 1, "write": "external.txt"},
+            {"wait": 14},
+            show("watched"),
+            {"menuBar": "刷新全部仓库"},
+            {"wait": 5},
+            show("refreshed"),
+            {"menuBar": "共享库  ·  dev ±1 ↑1"},
+            {"wait": 5},
+            show("switched"),
+            "home",
+            {"wait": 5},
+            show("home"),
+            {"menuBar": "主项目  ·  main ✓ ↓1"},
+            show("restored"),
+            "close:2",
+            show("two"),
+            act("settings", panel("Gitaa 设置", menuBarScope=1)),
+            show("current"),
+        ],
+        settings={
+            "open": [str(p), str(q), str(conflict)],
+            "menu_bar_summary": True,
+            "bookmarks": [
+                {"root": str(p), "label": "主项目"},
+                {"root": str(q), "label": "共享库"},
+                {"root": str(conflict), "label": "有冲突"},
+                {"root": str(closed), "label": "未打开"},
+            ],
+        },
+    )
+    first = r["all"]["menuBar"]
+    assert first["title"] == "!1 · 1 个有改动 ↑1 ↓1"
+    assert "已打开 3 个仓库" in first["tip"] and "未打开" not in first["tip"]
+    assert [v["title"] for v in first["repositories"]] == [
+        "有冲突  ·  main !1",
+        "主项目  ·  main ✓ ↓1",
+        "共享库  ·  dev ✓ ↑1",
+    ]
+    assert [v["selected"] for v in first["repositories"]] == [False, True, False]
+    for name in ("watched", "refreshed", "switched", "home"):
+        assert r[name]["menuBar"]["title"] == "!1 · 2 个有改动 ↑1 ↓1"
+    assert not r["refreshed"]["windowVisible"]
+    assert r["switched"]["windowVisible"] and r["switched"]["branch"] == "dev"
+    assert r["switched"]["menuBar"]["repositories"][2]["selected"]
+    assert not any(v["selected"] for v in r["home"]["menuBar"]["repositories"])
+    assert r["restored"]["draft"] == "保留说明" and r["restored"]["page"] == "Status"
+    assert r["two"]["menuBar"]["title"] == "1 个有改动 ↑1 ↓1"
+    assert len(r["two"]["menuBar"]["repositories"]) == 2
+    assert r["current"]["menuBar"]["title"] == "main ✓ ↓1"
+    assert not r["current"]["menuBar"]["repositories"]
+    saved = run(
+        "menu-overview-reopen",
+        None,
+        [
+            show("saved"),
+            act("settings", panel("Gitaa 设置", menuBarScope=0, menuBarSummary=False)),
+            {"wait": 5},
+            show("icon"),
+            "close:1",
+            show("single"),
+        ],
+        config="menu-overview",
+    )
+    assert saved["saved"]["menuBar"]["title"] == "main ✓ ↓1"
+    assert "refresh" in saved["saved"]["menuBar"]["actions"]
+    assert not saved["icon"]["menuBar"]["title"]
+    assert len(saved["icon"]["menuBar"]["repositories"]) == 2
+    assert "工作区干净" in saved["single"]["menuBar"]["tip"]
+
+
+@test
+def menu_bar_untrusted_repository():
+    p = init("untrusted-tab")
+    marker = root / "unexpected-read"
+    hook = root / "git-probe"
+    hook.write_text(f"#!/bin/sh\ntouch '{marker}'\nexec /usr/bin/git \"$@\"\n")
+    hook.chmod(0o755)
+    settings = {
+        "open": [str(p)],
+        "confirm_trust": True,
+        "menu_bar_summary": True,
+        "paths": {"git": str(hook)},
+    }
+    r = run(
+        "menu-untrusted",
+        None,
+        [{"menuBar": "刷新全部仓库"}, {"wait": 4}, show("blocked")],
+        settings=settings,
+    )["blocked"]["menuBar"]
+    assert "待确认信任" in r["tip"] and r["title"] == "1 个仓库 ?1"
+    assert not marker.exists()
+    r = run(
+        "menu-current-only",
+        None,
+        [
+            {"wait": 4},
+            show("home"),
+            act("settings", panel("Gitaa 设置", menuBarScope=0, iconPlacement=2)),
+            {"wait": 4},
+            show("dock"),
+        ],
+        settings=dict(settings, confirm_trust=False, menu_bar_scope="current"),
+    )
+    assert not r["home"]["menuBar"]["repositories"] and "menuBar" not in r["dock"]
+    assert not marker.exists()
+
+
+@test
+def menu_bar_mixed_repositories():
+    if not env.get("GITAA_TEST_HG"):
+        raise Skip("需要 Mercurial")
+    p = init("mixed-front")
+    q = init("mixed-detached")
+    head = git(q, "rev-parse", "HEAD")
+    git(q, "switch", "--detach", "-q")
+    (q / "README.md").write_text("staged\n")
+    git(q, "add", "README.md")
+    (q / "README.md").write_text("unstaged\n")
+    bare = root / "mixed.git"
+    git(root, "clone", "-q", "--bare", str(p), str(bare))
+    hg = root / "mixed-hg"
+    subprocess.run([env["GITAA_TEST_HG"], "init", hg], env=env, check=True)
+    (hg / "new.txt").touch()
+    invalid = root / "mixed-invalid"
+    invalid.mkdir()
+    r = run(
+        "menu-mixed",
+        p,
+        [{"wait": 24}, show("mixed"), "close:4", "close:3", "close:1", show("clean")],
+        settings={"open": list(map(str, (p, q, bare, hg, invalid))), "menu_bar_summary": True},
+    )
+    mixed = r["mixed"]["menuBar"]
+    assert mixed["title"] == "2 个有改动 ?1"
+    rows = mixed["repositories"]
+    assert f"HEAD @ {head[:7]} ±1" in rows[1]["title"] and "已暂存 1 个" in rows[1]["tip"]
+    assert "裸仓库" in rows[2]["title"] and "default ±1" in rows[3]["title"]
+    assert "无法读取" in rows[4]["title"]
+    assert r["clean"]["menuBar"]["title"] == "2 个仓库 ✓"
+
+
+@test
 def bookmark_create_clone_group():
     p = init("source")
     q = root / "本地 副本"
@@ -637,6 +886,8 @@ def resolve_and_abort_conflicts():
     conflict()
     r = run("abort", p, ["status", shot("conflict"), act("abort", {"title": "终止"}), show("after")])
     assert r["conflict"]["operation"] == "merge" and not r["after"]["operation"]
+    assert "冲突 1 个" in r["conflict"]["menuBar"]["tip"]
+    assert "工作区干净" in r["after"]["menuBar"]["tip"]
     assert "topic" in r["conflict"]["draft"] and not r["after"]["draft"]
     assert (p / "README.md").read_text() == "ours\n"
     conflict()
@@ -863,6 +1114,7 @@ def mercurial_workflow():
         ],
     )
     assert r["hg"]["rows"] == 1 and r["second"]["rows"] == 2
+    assert "default" in r["hg"]["menuBar"]["tip"] and "上游" not in r["hg"]["menuBar"]["tip"]
     assert "feature" in r["bookmarked"]["nav"]
     assert not subprocess.check_output([hg, "status"], cwd=p, env=env)
 
@@ -1253,6 +1505,7 @@ def context_and_directory_selection():
         ],
     )
     assert git(p, "rev-parse", "from-selected") == middle == git(p, "rev-parse", "HEAD")
+    assert f"HEAD @ {middle[:7]}" in r["detached"]["menuBar"]["tip"]
     assert r["all"]["rows"] == 3 and r["all"]["detail"] == middle and r["all"]["page"] == "History"
     (p / "docs").mkdir()
     for f in ["docs/file1.md", "docs/file2.md", "top.txt"]:
@@ -1683,6 +1936,8 @@ def native_menus_shortcuts_and_bare():
         ],
     )
     assert r["bare"]["detail"] == head and "文件状态" not in r["bare"]["nav"]
+    assert "裸仓库" in r["bare"]["menuBar"]["tip"]
+    assert "showWindow:status" not in r["bare"]["menuBar"]["actions"]
     assert r["empty"]["page"] == "History" and r["empty"]["rows"] == 0
     assert git(remote, "rev-parse", "bare-branch") == head
 
