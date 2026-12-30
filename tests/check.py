@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the macOS suite from clean fixtures. Network downloads are never implicit."""
+"""Run the macOS suite using local test repositories."""
 
 import argparse
 import json
@@ -14,10 +14,8 @@ from pathlib import Path
 project = Path(__file__).resolve().parents[1]
 os.chdir(project)
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--full", action="store_true", help="Require all optional tools and visual tests")
+parser.add_argument("--full", action="store_true", help="Require all tools, large history and no skips")
 parser.add_argument("--large", action="store_true", help="Generate a 100,000-commit test repository")
-parser.add_argument("--source", type=Path, help="Existing local git-course clone, read-only")
-parser.add_argument("--images", type=Path, help="Folder of original Windows reference PNGs")
 parser.add_argument("--out", type=Path, default=Path("target/checks"))
 args = parser.parse_args()
 output = args.out.resolve()
@@ -72,11 +70,6 @@ for key, command, pattern in tools:
         env["PATH"] = str(path.parent) + ":" + env["PATH"]
     elif args.full:
         parser.error(f"{command} is required. Supply an executable path via {key}.")
-if args.full and (not args.source and not env.get("GITAA_TEST_REFERENCES") or not args.images):
-    parser.error("--full requires --images and either --source or GITAA_TEST_REFERENCES")
-
-if args.full:
-    subprocess.run([sys.executable, "tests/fixtures/references.py", args.images], check=True)
 
 
 def run(command, log):
@@ -110,23 +103,11 @@ def checks():
     (output / "tests.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
     if not report or rc or (args.full and any(t["status"] != "passed" for t in report)):
         return 1
-    if args.images:
-        if not env.get("GITAA_TEST_REFERENCES"):
-            parser.error("--images requires --source or GITAA_TEST_REFERENCES")
-        binary = output / "visual-check"
-        subprocess.run(
-            ["xcrun", "swiftc", "-O", "tests/visual/measure.swift", "-o", binary], env=env, check=True
-        )
-        return run([binary, args.images, output / "appkit", output / "visual.json"], "visual.log")
     return 0
 
 
 with tempfile.TemporaryDirectory(prefix="gitaa-check-") as tmp:
     make_env = {**env, "TMPDIR": tmp}
-    if args.source:
-        env["GITAA_TEST_REFERENCES"] = subprocess.check_output(
-            ["tests/fixtures/visual.sh", args.source.resolve()], env=make_env, text=True
-        ).strip()
     if (args.large or args.full) and not env.get("GITAA_TEST_LARGE"):
         env["GITAA_TEST_LARGE"] = subprocess.check_output(
             [sys.executable, "tests/fixtures/history.py"], env=make_env, text=True

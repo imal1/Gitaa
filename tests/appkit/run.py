@@ -164,7 +164,7 @@ def test(f):
 
 @test
 def history_and_diff():
-    p = init("git-course")
+    p = init("history-sample")
     git(p, "branch", "docs")
     git(p, "switch", "-qc", "feature/search")
     (p / "分支 文档.md").write_text("中文内容\n")
@@ -1400,25 +1400,20 @@ def blame_and_image_revisions():
 
 
 @test
-def reference_views():
-    if not env.get("GITAA_TEST_REFERENCES"):
-        raise Skip("需要本地的教程参考仓库副本")
-    base = Path(env["GITAA_TEST_REFERENCES"])
-
-    def ref(name):
-        return base / name / "git-course"
-
-    head = "e60682539c32606de69896fdd87094e85b459162"
-    parent = "19045fc605377d74e27d212f8907e9f8628f46de"
-    assert git(ref("history"), "rev-parse", "HEAD") == head
-    assert (
-        git(ref("staged"), "rev-parse", "HEAD")
-        == git(ref("uncommitted"), "rev-parse", "HEAD")
-        == parent
-    )
+def local_repository_views():
+    p = init("view-sample")
+    remote = root / "view-origin.git"
+    git(root, "init", "--bare", "-q", "-b", "main", remote)
+    git(p, "remote", "add", "origin", remote)
+    git(p, "push", "-qu", "origin", "main")
+    original = git(p, "rev-parse", "HEAD")
+    readme = p / "README.md"
+    readme.write_text("second\n")
+    commit(p, "更新说明")
+    head = git(p, "rev-parse", "HEAD")
     h = run(
-        "reference-history",
-        ref("history"),
+        "view-history",
+        p,
         [
             shot("history"),
             act("push", {"title": "推送", "cancel": True, "capture": "push", "fields": {"tags": True}}),
@@ -1426,33 +1421,35 @@ def reference_views():
             shot("dark"),
         ],
     )
-    s = run("reference-staged", ref("staged"), ["status", select("staged", 0), shot("staged")])
-    w = run("reference-uncommitted", ref("uncommitted"), [select("log", 0), shot("work")])
-    address = "git@gitlab.com:paultcochrane/git-course.git"
-    # Resolve the public tutorial URL to the local mirror, even with networking disabled.
-    offline = root / "reference-url.conf"
-    git(root, "config", "-f", str(offline), "url." + ref("history").as_uri() + ".insteadOf", address)
+    assert h["history"]["detail"] == head and h["dark"]["theme"] == "dark"
+    assert git(remote, "rev-parse", "HEAD") == original
+
+    readme.write_text("third\n")
+    git(p, "add", "README.md")
+    s = run("view-staged", p, ["status", select("staged", 0), shot("staged")])
+    assert s["staged"]["source"] == "Index" and s["staged"]["file"] == "README.md"
+    git(p, "restore", "--staged", "README.md")
+    w = run("view-uncommitted", p, [select("log", 0), shot("work")])
+    assert w["work"]["work"] and w["work"]["file"] is None and w["work"]["pending"] == 1
+
+    # Exercise SSH-style source recognition with all Git traffic confined to a local repository.
+    address = "git@example.invalid:team/view-sample.git"
+    offline = root / "view-url.conf"
+    git(root, "config", "-f", offline, "url." + remote.as_uri() + ".insteadOf", address)
     local = run(
-        "reference-browser",
+        "view-browser",
         None,
         [
-            {"resize": [1199, 766]},
             shot("local"),
-            {"resize": [1264, 842]},
             "clone",
-            {"fields": {"url": address, "dir": "~/Documents/git-course"}, "cmd": "cloneSource"},
+            {"fields": {"url": address, "dir": str(root / "copy")}, "cmd": "cloneSource"},
             shot("clone"),
         ],
         global_config=offline,
     )
-    assert (
-        local["clone"]["verifiedSource"] == [address, "这是一个 Git 仓库"]
-        and local["clone"]["repoName"] == "git-course"
-    )
-    assert h["history"]["detail"] == head
-    assert s["staged"]["source"] == "Index" and s["staged"]["file"] == "README.md"
-    assert w["work"]["work"] and w["work"]["file"] is None and w["work"]["pending"] == 1
-    assert local["local"]["size"] == [1199, 766]
+    assert local["local"]["page"] == "Local"
+    assert local["clone"]["verifiedSource"] == [address, "这是一个 Git 仓库"]
+    assert local["clone"]["repoName"] == "view-sample"
 
 
 @test

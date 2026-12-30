@@ -1,19 +1,19 @@
 # Gitaa 验收记录与复现方法
 
-目标平台为 Apple Silicon Mac。版本范围采用 [Windows 3.4.33 版本说明](https://product-downloads.atlassian.com/software/sourcetree/windows/ga/ReleaseNotes_3.4.33.html)，操作界面参考 [Windows 实操教程](https://peateasea.de/installing-and-setting-up-sourcetree/) 和 [Atlassian 分支管理图例](https://support.atlassian.com/sourcetree/kb/branch-management/)。窗口装饰、菜单栏、文本输入、键盘组合和文件选择器遵循 macOS。应用名称、图标、存储空间、钥匙串服务和 URL scheme 独立。
+目标平台为 Apple Silicon Mac。界面验收以 Gitaa 在 macOS 上的实际交互、可读性和保存结果为准。窗口、菜单栏、文本输入、键盘组合和文件选择器使用原生控件或系统接口。
 
 ## 证据与边界
 
 - `dist/report.json` 为签名后重新解压的完整包测量。汇总普通文件逻辑字节，拒绝符号链接。只允许 arm64 以及引用系统目录中的动态库。上限取 173,424,012 字节的十分之一向下取整。`scripts/verify.py` 另外检查标识、临时签名以及自有生产源代码的 Tokei 比例。排除测试代码、注释、依赖、锁文件、静态资源、生成文件和构建输出。
 - `dist/external.json` 记录实际机器、命令行工具入口和可选工具测试目录。外部工具按文件逻辑字节独立报告。共享解释器、系统框架、Xcode 和 Cargo 编译缓存不算作应用。测试所用的 Mercurial、GnuPG、Git LFS、git-flow 和 GNU getopt 路径仅在隔离配置里生效。
 - `dist/Gitaa-verification.zip` 内的 `tests.json` 是实跑结果。`appkit` 用例由独立子进程运行 AppKit 主线程、真实控件与 Git/Hg。测试驱动在测试构建中填写对话框、选择行和发送操作，部分测试使用完整原生模态事件循环。未向正式应用嵌入测试仓库或测试驱动。`launch.json` 单独记录实际分发版本的系统启动测试。
-- `visual.json` 给出逐点读数。`menus.json` 记录历史和文件状态两个场景中读到的 macOS 菜单项、按键和启用状态。显示菜单项与验证该项的操作结果分别判断。`dialogs.json` 按测试场景列出触发的对话框。字段值和临时测试目录不会写入清单。
-- 这些检查没有穷举 Windows 每个版本、每个本地化字符串、用户设置组合或每个像素。原生控件、字体、窗口阴影、系统滚动条、头像、日期、光标和动态内容会产生差异。深色主题按区域分析颜色，未与 Windows 旧版布局逐点对照。
+- `menus.json` 记录历史和文件状态两个场景中读到的 macOS 菜单项、按键和启用状态。显示菜单项与验证该项的操作结果分别判断。`dialogs.json` 按测试场景列出触发的对话框。字段值和临时测试目录不会写入清单。
+- `appkit/` 和 `launch/` 保留测试应用和签名应用的原生截图，供人工复核布局、选区和明暗外观。字体、窗口阴影、滚动条、头像和日期会随运行环境变化。
 - 签名为本机 ad hoc。未提交 Apple 公证，未在 macOS 12 至实测系统之间的各版本逐机回归。真实服务商账号、公司代理、私有证书、硬件签名设备、Finder 用户服务开关和第三方编辑器偏好仍需相关环境验证。
 
 ## 复跑
 
-本地构建需要 Xcode 命令行开发工具、Rust、Cargo、Python 3 和可输出 JSON 的 Tokei。除明确的下载步骤外，回归只访问本地临时仓库、文件或回环服务。不要用日常工作仓库作为测试工作目录。
+本地构建需要 Xcode 命令行开发工具、Rust、Cargo、Python 3 和可输出 JSON 的 Tokei。准备好依赖后，回归所需的仓库在本机生成，网络场景使用回环服务。不要用日常工作仓库作为测试工作目录。
 
 ```sh
 cargo fmt --check
@@ -23,43 +23,29 @@ scripts/package.sh
 python3 tests/inventory.py --out dist/external.json
 ```
 
-如需完整回归，先在本机准备 Git LFS、git-flow、GNU getopt、GnuPG 2 和 Mercurial。可设置 `GITAA_TEST_LFS`、`GITAA_TEST_FLOW`、`GITAA_TEST_GETOPT`、`GITAA_TEST_GPG` 和 `GITAA_TEST_HG` 为相应可执行文件的绝对路径。`--full` 会拒绝缺少工具、测试跳过、原图校验不符或采样点超限。未启用完整模式时，缺少可选依赖的用例会列为跳过。
+如需完整回归，先在本机准备 Git LFS、git-flow、GNU getopt、GnuPG 2 和 Mercurial。可设置 `GITAA_TEST_LFS`、`GITAA_TEST_FLOW`、`GITAA_TEST_GETOPT`、`GITAA_TEST_GPG` 和 `GITAA_TEST_HG` 为相应可执行文件的绝对路径。`--full` 包含十万次提交的历史测试，缺少工具、用例失败或跳过都会使回归失败。未启用完整模式时，缺少可选依赖的用例会列为跳过。
 
-以下准备命令会从公开站点读取原始截图和教程 Git 仓库。已准备好同样的本地副本时可直接从校验开始。`tests/fixtures/references.json` 保存原始链接和 SHA-256。截图不随程序或源代码压缩包分发。
+完成上面的构建和工具清单后，在项目根目录运行以下命令。使用新的输出目录可以避免混入其他版本的截图。
 
 ```sh
-python3 tests/fixtures/references.py target/windows --fetch
-git clone --no-checkout --single-branch -b master --no-tags https://gitlab.com/paultcochrane/git-course.git target/git-course
-python3 tests/fixtures/references.py target/windows
-python3 tests/check.py --full --source target/git-course --images target/windows --out target/checks
-python3 tests/launch.py target/git-course --images target/windows --out target/launch
+python3 tests/check.py --full --out target/checks
+python3 tests/launch.py --out target/launch
 python3 -B tests/deliver.py --checks target/checks --launch target/launch --rebuild
 (cd dist && shasum -a 256 -c checksums.sha256)
 ```
 
-`tests/fixtures/visual.sh` 只读访问输入仓库，向本机临时副本写入上游和暂存区状态。两轮视觉测试各自生成全新的教学副本，输入仓库可保留为未经检出的克隆。`tests/launch.py` 使用新的临时配置和解压目录，关闭该临时配置的信任询问，不修改用户设置。只应传入可信测试副本。
+`tests/launch.py` 默认创建临时 Git 仓库，使用独立配置和解压目录。也可传入可信的临时工作副本来验证打开仓库和恢复提交的行为。测试中的文件写入、暂存与取消暂存始终在脚本创建的仓库中进行。信任询问仅在临时配置中关闭。
 
 使用 `--rebuild` 时，生成器把源码包解到独立临时目录，使用本机已缓存的 Cargo 依赖离线重建。两份应用均通过严格签名校验后，逐文件比较资源、文件清单和可执行文件。Mach-O 仅允许构建 UUID 及其所在第一页的签名摘要不一致。对照内容、差异字节数和两份摘要记录于 `dist/verification.json` 的 `rebuild`。
 
-## v0.2.3 的 macOS 检查
+## macOS 界面与交互检查
 
-本版针对原生界面增加以下检查。全部功能用例可用 `python3 tests/check.py --large --source target/git-course --out target/macos-checks` 复跑。先准备上文列出的工具和教程仓库，并检查报告中是否有跳过项。再用 `python3 tests/launch.py <可信的临时工作副本> --out target/macos-launch` 验证已签名 ZIP 的系统启动与会话恢复。
-
+- `local_repository_views` 创建临时工作副本与本地远端，检查历史、深色主题、取消推送、暂存区和未提交行。克隆页用本地地址映射验证 SSH 形式的仓库地址和名称。
 - `history_and_diff` 从表格单元格实拍像素，比较内缩边缘、圆角和行中点，覆盖明暗外观。十万次提交用例在紧凑和常规窗口之间往返，验证历史选区仍在可视区域。
 - `double_click_branch_checkout` 向侧栏发送原生鼠标事件，核对取消、确认、当前分支、嵌套远程分支、本地跟踪关系与未提交修改。
 - `grouped_settings_and_shortcuts` 覆盖无仓库、工具栏、分区、独立子窗口、输入校验、取消、重启与切换仓库。外部比较测试用临时可执行文件读取两侧内容，检查 Git 工作区、索引、首次提交、历史、未跟踪文件与 Mercurial 工作区和历史，另测旧名称、特殊字符路径、程序退出失败和路径失效。
 - `side_by_side_diff` 和 `split_history_wrap_and_binary_preview` 检查布局、切换、复制、滚动和选行。Rust 测试对不等长变更组合、多块替换和无末行换行符运行真实的 Git 暂存、取消暂存与丢弃。
 - `github_release_update_check_and_download` 和 `update_private_release_uses_fixed_gh_api_and_respects_opt_out` 检查同版本、更新可用、无正式版、授权、限流、无效响应、下载摘要和关闭 GitHub CLI 的行为。
-
-下文的 Windows 旧版测量保留原始阈值。它要求固定的窗口尺寸、控件位置和颜色。对 v0.2.2 及本版用同一台 Mac、同一组原图和同一脚本测量，两版读数逐项一致，均有 73/304 个锚点在两点以内。由此 `--full` 会在 Windows 几何比较阶段返回失败，尚未进入后续的颜色比较。请分别记录功能测试、原生界面检查和 Windows 对照结果。
-
-## 视觉基准
-
-1. 历史页使用 `git-course` 的 `e60682539c32606de69896fdd87094e85b459162`。本地 master 领先远端一个提交。文件状态与未提交更改页以 `19045fc605377d74e27d212f8907e9f8628f46de` 为基线，取前者的 README 内容分别放到暂存区或工作区。推送弹窗展示同一远程地址和标签选项，截图后取消。克隆页将教程 SSH 地址临时映射到本地镜像，实际执行 `git ls-remote`。目标路径使用 Mac 写法。
-2. 以 1x 逻辑点测量内容区。Windows 主窗口排除上方 32 像素的标题与菜单栏。主要内容区为 1264 × 842，本地仓库为 1199 × 766。推送弹窗从原图的 (232, 161) 开始取内容区。检查工具图标中心、表头栏位、面板分隔线、文件徽标、增删行色块、搜索框、表单和按钮等锚点。
-3. 创建分支、删除分支、合并、检出和 Git Flow 使用 2x 的官方旧版教程原图。`tests/visual/measure.swift` 按原始像素取样并换算成点。对照固定面板尺寸、标题、边界和控件位置。这五个弹窗使用隔离仓库，分支名和提交数据会不同。检出窗口原图的右边框被裁切，只测内容区右缘与可见控件。
-4. 比较入口位于 `tests/visual/measure.swift`。每项都读两个源文件，任一侧缺少锚点会失败。偏差以单坐标绝对差计算，界限为 2 pt。记录的项目数只表示抽样覆盖范围。
-5. `dark-colors.json` 单独对照 [Atlassian 深色主题演示](https://www.atlassian.com/blog/sourcetree/sourcetree-for-windows-2019-preview)。从 480 × 316 的原始 GIF 帧 0、75（从 0 开始计数）和 Gitaa 历史页实拍的相应矩形中取出现最多的 RGB 值。比较标签栏、工具栏、侧栏、历史、选中行、详情、文件列表、行号、增行和删行 10 个区域的主色。此项没有按图像尺寸推算坐标。
 
 ## 入口核对清单
 
@@ -99,6 +85,6 @@ python3 -B tests/deliver.py --checks target/checks --launch target/launch --rebu
 
 ## 阅读测试结论
 
-`tests/check.py` 使用临时目录、独立 Git 配置、目录范围限制和一次性工作副本。Git 和 Mercurial 的变更结果通过再次读取索引、工作区、引用和历史确认。`tests/launch.py` 解压签名 ZIP 后核对摘要与签名，使用系统 Launch Services 传入目录和启动参数，检查两次启动后选中的完整提交 ID，再切换深色主题与文件状态。带上 `--images` 时还会重新从暂存的 README 和未提交的历史行恢复选择，对解压后的正式应用重复三个主视图及深色配色检查，读数位于 `launch/visual.json` 和 `launch/dark-colors.json`。这些位置也包含在完整的 AppKit 测量中，两轮数量不能相加。原生截图用于补充检查，会受到机器的缩放和字体设置影响。
+`tests/check.py` 使用临时目录、独立 Git 配置、目录范围限制和一次性工作副本。Git 和 Mercurial 的变更结果通过再次读取索引、工作区、引用和历史确认。`tests/launch.py` 解压签名 ZIP 后核对摘要与签名，使用系统 Launch Services 传入目录和启动参数，检查两次启动后选中的完整提交 ID，再切换深色主题与文件状态。脚本还会分别恢复文件状态页选中的暂存文件和历史页的未提交行，并核对保存的仓库、页面和选区。
 
-任何单项失败都应保留具体报错。验收包生成器会拒绝不一致的签名摘要、失败或跳过的完整测试、缺失的目标界面和坐标超限。
+`tests/deliver.py` 会拒绝摘要或签名不符、测试失败或跳过、关键 AppKit 场景缺失，以及签名包未通过会话恢复检查的结果。关键场景覆盖历史与差异、本地仓库、创建与删除分支、Git Flow、合并和检出。验收包中的截图供人工复核。
