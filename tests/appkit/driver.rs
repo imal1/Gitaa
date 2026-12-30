@@ -214,11 +214,16 @@ pub fn path(title: &str) -> Option<Option<PathBuf>> {
     let response = respond(title);
     Some(response["path"].as_str().map(PathBuf::from))
 }
-pub fn alert(title: &str, buttons: &[&str], custom: Option<&Obj>) -> Option<usize> {
+pub fn alert(title: &str, detail: &str, buttons: &[&str], custom: Option<&Obj>) -> Option<usize> {
     if !enabled() {
         return None;
     }
     let response = respond(title);
+    if let Some(expected) = response["detailContains"].as_str()
+        && !detail.contains(expected)
+    {
+        fail(&format!("alert {title} didn't contain {expected}"))
+    }
     if let Some(path) = response["rewrite"].as_str() {
         let p = PathBuf::from(path).canonicalize().unwrap();
         if !p.starts_with(std::env::var_os("GITAA_TEST_ROOT").map(PathBuf::from).unwrap())

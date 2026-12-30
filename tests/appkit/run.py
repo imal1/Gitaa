@@ -4000,6 +4000,11 @@ def github_release_update_check_and_download():
         def do_GET(self):
             base = f"https://127.0.0.1:{self.server.server_port}"
             if self.path == "/repos/imal1/Gitaa/releases/latest":
+                if status := state.get("status"):
+                    self.send_response(status)
+                    self.end_headers()
+                    self.wfile.write(b'{"message":"API rate limit exceeded"}')
+                    return
                 body = json.dumps(
                     {
                         "tag_name": state["tag"],
@@ -4095,14 +4100,35 @@ def github_release_update_check_and_download():
             assert not bad_zip.exists()
 
             # 4) Current version -> up-to-date dialog
-            state["tag"] = "v0.2.1"
+            import plistlib
+
+            info = Path(__file__).resolve().parents[2] / "resources" / "Info.plist"
+            state["tag"] = "v" + plistlib.loads(info.read_bytes())["CFBundleShortVersionString"]
             state["digest"] = f"sha256:{good_sha}"
             run(
                 "update-current",
                 p,
-                [act("checkUpdate", {"title": "已是最新版本"})],
+                [act("checkUpdate", {"title": "已是最新版本", "detailContains": state["tag"]})],
                 extra_env=extra,
             )
+            # An override endpoint must never trigger a request with GitHub credentials.
+            state["tag"] = "broken"
+            for status, message in [
+                (None, "无法识别"),
+                (401, "权限"),
+                (403, "上限"),
+                (404, "HTTP 404"),
+                (429, "上限"),
+                (503, "HTTP 503"),
+            ]:
+                state["status"] = status
+                run(
+                    f"update-unavailable-{status}",
+                    p,
+                    [act("checkUpdate", {"title": "无法确认是否有更新", "detailContains": message})],
+                    settings={"paths": {"gh": "/usr/bin/false"}},
+                    extra_env=extra,
+                )
         finally:
             srv.shutdown()
             worker.join(timeout=4)

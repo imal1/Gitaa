@@ -145,6 +145,11 @@ impl App {
                 d.tick("open", "完成克隆后打开仓库", cfg.open_after_clone);
                 d.tick("checkUpdates", "启动时自动检查 GitHub 新版本", cfg.check_updates);
                 d.tick(
+                    "ghUpdates",
+                    "私有发布源需要登录时，使用本机 GitHub CLI（gh）",
+                    cfg.use_gh_updates,
+                );
+                d.tick(
                     "gravatar",
                     "从 Gravatar 获取头像（会发送作者邮箱的 SHA-256 摘要）",
                     cfg.gravatar,
@@ -196,6 +201,7 @@ impl App {
                 cfg.material = ["standard", "clear", "solid"][d.idx("material")].into();
                 cfg.open_after_clone = d.on("open");
                 cfg.check_updates = d.on("checkUpdates");
+                cfg.use_gh_updates = d.on("ghUpdates");
                 cfg.gravatar = d.on("gravatar");
                 if cfg.gravatar != self.cfg.gravatar {
                     self.tasks.retire(Slot::Portrait);

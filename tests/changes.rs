@@ -808,6 +808,61 @@ fn update_release_json_parsing_and_security_filters() {
     // Reject draft releases.
     let draft = serde_json::json!({ "tag_name": "v0.5.0", "draft": true });
     assert!(parse_release(draft.to_string().as_bytes(), None).is_err());
+    let pre = serde_json::json!({ "tag_name": "v0.5.0", "prerelease": true });
+    assert!(parse_release(pre.to_string().as_bytes(), None).is_err());
+}
+
+#[test]
+fn update_private_release_uses_fixed_gh_api_and_respects_opt_out() {
+    use gitaa::update::{check_latest, download_asset};
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let curl = f.0.join("mock curl");
+    let gh = f.0.join("mock gh");
+    fs::write(&curl, "#!/bin/sh\nprintf 'Not Found\\n404'\n").unwrap();
+    fs::write(&gh, r#"#!/bin/sh
+set -eu
+test "$1 $2 $3" = "api --hostname github.com"
+test "$GH_PROMPT_DISABLED" = "1"
+echo "$4" >> calls
+case "$4" in
+  repos/imal1/Gitaa/releases/latest)
+    if test -f missing; then echo "HTTP 404" >&2; exit 1; fi
+    echo '{"tag_name":"v9.0.0","assets":[{"id":42,"name":"Gitaa-arm64.zip","browser_download_url":"https://github.com/imal1/Gitaa/releases/download/v9.0.0/Gitaa-arm64.zip","digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]}'
+    ;;
+  repos/imal1/Gitaa/releases/assets/42)
+    test "$5 $6" = "-H Accept: application/octet-stream"
+    printf abc
+    ;;
+  'repos/imal1/Gitaa/releases?per_page=1')
+    test ! -f forbidden
+    echo '[]'
+    ;;
+  *) exit 2 ;;
+esac
+"#).unwrap();
+    let mut config = Config::default();
+    for (name, path) in [("/usr/bin/curl", curl), ("gh", gh)] {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        config.paths.insert(name.to_string(), path.display().to_string());
+    }
+    let runner = Runner::new(&f.0, config.clone());
+    let info = check_latest(&runner).unwrap();
+    assert_eq!(info.tag, "v9.0.0");
+    let dest = f.0.join("app.zip");
+    download_asset(&runner, &info, &dest).unwrap();
+    assert_eq!(fs::read(&dest).unwrap(), b"abc");
+    fs::write(f.0.join("missing"), "").unwrap();
+    assert!(check_latest(&runner).unwrap_err().contains("没有可供比较的正式版"));
+    fs::write(f.0.join("forbidden"), "").unwrap();
+    assert!(check_latest(&runner).unwrap_err().contains("登录"));
+    fs::remove_file(f.0.join("calls")).unwrap();
+    config.use_gh_updates = false;
+    let anonymous = Runner::new(&f.0, config);
+    assert!(check_latest(&anonymous).unwrap_err().contains("404"));
+    assert!(download_asset(&anonymous, &info, &dest).is_err());
+    assert_eq!(fs::read(&dest).unwrap(), b"abc");
+    assert!(!f.0.join("calls").exists());
 }
 
 #[test]

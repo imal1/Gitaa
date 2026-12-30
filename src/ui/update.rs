@@ -24,7 +24,16 @@ impl App {
             Ok(info) => info,
             Err(err) => {
                 if manual {
-                    return Err(err);
+                    let answer = alert(
+                        "无法确认是否有更新",
+                        &format!("当前版本为 Gitaa v{CURRENT_VERSION}。\n\n{err}"),
+                        &["好", "打开发布页"],
+                        false,
+                        None,
+                    );
+                    if answer == 1 {
+                        open_url(update::RELEASES_PAGE_URL);
+                    }
                 }
                 return Ok(());
             }
@@ -43,6 +52,7 @@ impl App {
             }
         } else {
             self.available_update = None;
+            self.needs_redraw = true;
             if manual {
                 info(
                     "已是最新版本",
