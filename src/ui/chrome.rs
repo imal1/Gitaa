@@ -206,7 +206,15 @@ impl App {
         let mut previous_key = None;
         for (key, v) in &self.layout.tables {
             if !self.reset_scroll {
-                positions.insert(key.clone(), v.origin());
+                let mut origin = v.origin();
+                if key == "log" {
+                    // Keep the same top row when switching between compact and regular heights.
+                    let previous: f64 = send!(v.view, rowHeight);
+                    if previous > 0. {
+                        origin.y *= self.log_row_height() / previous;
+                    }
+                }
+                positions.insert(key.clone(), origin);
             }
             if focus.as_ref().is_some_and(|x| std::ptr::eq(&**x, &*v.view)) {
                 previous_key = Some(key.clone())

@@ -935,6 +935,8 @@ def hundred_thousand_commits():
             {"split": "sidebar", "at": 420},
             "refresh",
             shot("compact"),
+            {"resize": [1368, 856]},
+            show("expanded"),
             "previousPage",
             show("previous"),
             "latest",
@@ -953,6 +955,9 @@ def hundred_thousand_commits():
 
     item = r["compact"]
     assert item["scrollY"] <= item["row"] * 29 < item["scrollY"] + item["frames"]["log"][3]
+    expanded = r["expanded"]
+    assert expanded["detail"] == oid
+    assert expanded["scrollY"] <= expanded["row"] * 33 < expanded["scrollY"] + expanded["frames"]["log"][3]
     separated(
         r["compact"], ["branchFilter", "withRemote", "order", "latest", "previousPage", "more", "jump"]
     )
