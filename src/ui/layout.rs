@@ -17,6 +17,8 @@ pub struct Layout {
     pub fields: HashMap<String, Obj>,
     pub tables: HashMap<String, Table>,
     pub splits: Vec<(String, Obj, bool)>,
+    // Required and available heights at construction, before NSSplitView resizes.
+    staging_heights: Option<(f64, f64)>,
     pub progress_views: Vec<ProgressView>,
 }
 pub fn bounds(key: &str, total: f64) -> (f64, f64) {
@@ -73,25 +75,22 @@ impl Layout {
             }
         }
     }
-    pub fn fit_staging(&self, previous: &Self) {
+    pub fn fit_staging(&mut self, previous: &Self) {
         let Some((_, split, _)) = self.splits.iter().find(|(key, ..)| key == "fluid") else {
             return;
         };
         // Measure the expanded outline, including shared directories only once.
-        let content = |layout: &Self| {
-            let table = &layout.tables["staged"];
-            let rows: isize = send!(table.view, numberOfRows);
-            let height: f64 = send!(table.view, rowHeight);
-            (rows, height, table.outline, layout.tables.contains_key("log"))
-        };
-        let current = content(self);
+        let table = &self.tables["staged"];
+        let rows: isize = send!(table.view, numberOfRows);
+        let height: f64 = send!(table.view, rowHeight);
+        let needed = 36. + rows as f64 * height;
+        let total = split.h();
+        self.staging_heights = Some((needed, total));
         // split() already restored the dragged position. Keep it on unrelated redraws.
-        if previous.splits.iter().any(|(key, ..)| key == "fluid") && content(previous) == current {
+        if self.staging_heights == previous.staging_heights {
             return;
         }
-        let total = split.h();
         let (lo, hi) = bounds("fluid", total);
-        let needed = 36. + current.0 as f64 * current.1;
         let pos = needed.clamp(0.18 * total, 0.78 * total).round().clamp(lo, hi);
         set!(split,setPosition:pos,ofDividerAtIndex:0isize);
     }

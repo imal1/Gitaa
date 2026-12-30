@@ -1832,6 +1832,9 @@ def fluid_staging_preserves_dragged_divider():
             show("empty"),
             "stageAll",
             shot("restaged"),
+            {"resize": [1183, 790]},
+            "refresh",
+            show("short"),
             {"fields": {"tree": 4}, "cmd": "tree"},
             show("flat"),
             {"fields": {"tree": 1}, "cmd": "tree"},
@@ -1856,6 +1859,7 @@ def fluid_staging_preserves_dragged_divider():
     assert abs(height("statusRefresh") - height("statusDrag")) <= 1
     assert r["empty"]["staged"] == 0 and height("empty") < height("statusDrag")
     assert r["restaged"]["staged"] == 2 and height("restaged") >= 6 * 30
+    assert height("short") >= 6 * 30
     assert 2 * 30 <= height("flat") < height("restaged")
     assert abs(height("manualRefresh") - height("manual")) <= 1
     assert git(p, "show", ":src/features/editor/model/entry.txt") == "staged content"
