@@ -7,7 +7,7 @@ use super::{
 };
 use gitaa::{
     Result,
-    config::{Config, CustomAction, expand},
+    config::{Config, CustomAction, IconPlacement, MenuBarScope, expand},
     runner::{Job, search_path},
 };
 use std::{
@@ -15,6 +15,9 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
+
+const ICON_PLACEMENTS: [IconPlacement; 3] =
+    [IconPlacement::Both, IconPlacement::MenuBar, IconPlacement::Dock];
 
 const TOOLS: [(&str, &str, &str, &str); 9] = [
     ("git", "Git", "--version", "https://git-scm.com/downloads/mac"),
@@ -227,6 +230,21 @@ impl App {
             );
             d.tick("sidebar", "显示仓库侧边栏", !cfg.splits.contains_key("hide-sidebar"));
             d.tick("open", "完成克隆后打开仓库", cfg.open_after_clone);
+            d.heading("菜单栏与程序坞");
+            d.choose(
+                "iconPlacement",
+                "图标显示位置",
+                &["菜单栏和程序坞", "仅在菜单栏显示", "仅在程序坞显示"],
+                ICON_PLACEMENTS.iter().position(|&v| v == cfg.icon_placement).unwrap_or_default(),
+            );
+            d.choose(
+                "menuBarScope",
+                "菜单栏状态范围",
+                &["全部已打开的仓库", "当前仓库"],
+                usize::from(cfg.menu_bar_scope == MenuBarScope::Current),
+            );
+            d.tick("menuBarSummary", "在菜单栏图标旁显示简要状态", cfg.menu_bar_summary);
+            d.note("显示菜单栏图标时，关闭窗口后 Gitaa 仍会运行。点按图标可重新打开窗口或退出。");
             d.heading("软件更新");
             d.tick("checkUpdates", "启动时自动检查 GitHub 新版本", cfg.check_updates);
             d.tick("ghUpdates", "私有发布源需要登录时，使用本机 GitHub CLI（gh）", cfg.use_gh_updates);
@@ -372,7 +390,22 @@ impl App {
             )
             .enable(self.enabled("repoSettings"));
         }
+        let placement = d.control("iconPlacement");
+        let scope = d.control("menuBarScope");
+        let summary = d.control("menuBarSummary");
+        placement.action("dialog.iconPlacement");
+        scope.tip("概览按已打开的仓库标签统计。点按菜单中的仓库可切换标签。");
+        summary
+            .tip("概览显示有改动的仓库数。单个仓库显示分支和改动文件数。↑ 领先提交数，↓ 落后提交数。");
+        scope.enable(cfg.icon_placement != IconPlacement::Dock);
+        summary.enable(cfg.icon_placement != IconPlacement::Dock);
         let handle = Rc::new(move |event: &str| {
+            if event == "iconPlacement" {
+                let enabled = ICON_PLACEMENTS[placement.picked()] != IconPlacement::Dock;
+                scope.enable(enabled);
+                summary.enable(enabled);
+                return;
+            }
             if event == "goDiff" {
                 set!(tabs,setSelectedSegment:2isize);
             }
@@ -473,6 +506,9 @@ impl App {
                 cfg.file_double_click = ["stage", "open"][d.idx("double")].into();
                 cfg.theme = ["system", "light", "dark"][d.idx("theme")].into();
                 cfg.material = ["standard", "clear", "solid"][d.idx("material")].into();
+                cfg.icon_placement = ICON_PLACEMENTS[d.idx("iconPlacement")];
+                cfg.menu_bar_scope = [MenuBarScope::Open, MenuBarScope::Current][d.idx("menuBarScope")];
+                cfg.menu_bar_summary = d.on("menuBarSummary");
                 cfg.open_after_clone = d.on("open");
                 cfg.check_updates = d.on("checkUpdates");
                 cfg.use_gh_updates = d.on("ghUpdates");
@@ -553,7 +589,18 @@ impl App {
                     s.rows = Default::default();
                 }
                 self.next_fetch = std::time::Instant::now();
+                let placement_changed = self.cfg.icon_placement != cfg.icon_placement;
+                if (self.cfg.confirm_trust != cfg.confirm_trust
+                    || self.cfg.paths != cfg.paths
+                    || d.on("resetTrust"))
+                    && let Some(bar) = &mut self.menu_bar
+                {
+                    bar.overview = Default::default();
+                }
                 self.cfg = cfg;
+                if placement_changed {
+                    self.apply_icon_placement();
+                }
                 self.theme();
                 if d.on("test") && follow_up.is_empty() {
                     self.diagnose()?

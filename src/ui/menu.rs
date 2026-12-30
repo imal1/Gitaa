@@ -14,7 +14,7 @@ fn make(title: &str) -> Obj {
     set!(m,setAutoenablesItems:false);
     m
 }
-fn item(menu: &Obj, title: &str, id: &str, key: &str) -> Obj {
+pub(super) fn item(menu: &Obj, title: &str, id: &str, key: &str) -> Obj {
     if title == "-" {
         let s: Obj = unsafe { msg_send![class!(NSMenuItem), separatorItem] };
         set!(menu,addItem:&*s);

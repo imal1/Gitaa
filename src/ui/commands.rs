@@ -35,8 +35,47 @@ pub fn index(s: &str) -> Result<usize> {
 impl App {
     pub fn route(&mut self, key: &str) -> Result<()> {
         let (cmd, arg) = key.split_once(':').unwrap_or((key, ""));
+        if matches!(cmd, "open_path" | "url") && !send!(self.window, isVisible) {
+            self.show_window();
+        }
         let redraw = match cmd {
             "relayout" => true,
+            "showWindow" => {
+                self.show_window();
+                if matches!(arg, "open" | "status" | "settings") {
+                    return self.route(arg);
+                }
+                false
+            }
+            "menuRepo" => {
+                // The menu can outlive a tab reorder. Resolve the original root.
+                if let Some(root) = self.cfg.open.iter().find(|p| p.to_str() == Some(arg)).cloned() {
+                    self.show_window();
+                    if self.repo.as_ref().is_none_or(|r| r.root != root) {
+                        self.open(&root)?;
+                    }
+                }
+                false
+            }
+            "refreshOverview" => {
+                if let Some(bar) = &mut self.menu_bar {
+                    bar.overview.refresh();
+                }
+                if let Some(repo) = &self.repo
+                    && !self.tasks.has(Slot::Status, &repo.root)
+                {
+                    self.refresh()?;
+                }
+                false
+            }
+            "windowClosed" => {
+                if self.menu_bar.is_some() {
+                    self.close();
+                } else {
+                    self.quit();
+                }
+                false
+            }
             "quit" => {
                 self.quit();
                 false

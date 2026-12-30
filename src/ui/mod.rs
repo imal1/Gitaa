@@ -8,6 +8,7 @@ mod commands;
 mod history_header;
 mod layout;
 mod menu;
+mod menu_bar;
 mod portrait;
 mod preview;
 mod table;
@@ -20,7 +21,7 @@ use objc2::{
     rc::Retained,
     runtime::{AnyObject, ProtocolObject},
 };
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate};
+use objc2_app_kit::{NSApplication, NSApplicationDelegate};
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol};
 use std::{cell::RefCell, collections::VecDeque};
 
@@ -83,6 +84,11 @@ define_class!(
         fn will_end(&self,_note:&NSNotification){
             APP.with(|a|if let Ok(mut a)=a.try_borrow_mut() && let Some(app)=a.as_mut(){app.close()});
         }
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopen(&self,_app:&NSApplication,visible:bool)->bool{
+            if !visible { emit("showWindow"); }
+            visible
+        }
     }
     impl GitaaController {
         #[unsafe(method(openInGitaa:userData:error:))]
@@ -116,7 +122,7 @@ define_class!(
         fn resized(&self,_note:&NSNotification){emit("relayout")}
         #[unsafe(method(windowWillClose:))]
         fn on_close(&self,_note:&NSNotification){
-            emit("quit");
+            emit("windowClosed");
         }
         #[unsafe(method(textView:clickedOnLink:atIndex:))]
         fn follow_parent(&self,_text:&AnyObject,link:&AnyObject,_idx:usize)->bool{
@@ -201,7 +207,6 @@ pub fn run() {
     }
     objc2::rc::autoreleasepool(|_| {
         let app = NSApplication::sharedApplication(mtm());
-        app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
         app.setDelegate(Some(ProtocolObject::from_ref(&*target())));
         app.run();
     });

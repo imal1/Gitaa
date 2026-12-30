@@ -364,6 +364,7 @@ fn check_rounded_selection(view: &Obj, key: &str) {
     }
 }
 fn inspect(app: &App, name: &str) {
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
     let root: Obj = send!(app.window, contentView);
     let mut frames = json!({});
     for (k, b) in &app.layout.fields {
@@ -411,6 +412,37 @@ fn inspect(app: &App, name: &str) {
     report["diffView"] = json!(diff_viewport);
     report["hosted"] = json!(app.hosted);
     report["accounts"] = json!(app.cfg.accounts.len());
+    let application = NSApplication::sharedApplication(mtm());
+    let visible: bool = send!(app.window, isVisible);
+    report["windowVisible"] = json!(visible);
+    report["dock"] = json!(application.activationPolicy() == NSApplicationActivationPolicy::Regular);
+    if let Some(bar) = &app.menu_bar {
+        let button: Obj = send!(bar.item, button);
+        let image: Obj = send!(button, image);
+        let template: bool = send!(image, isTemplate);
+        let title: Str = send!(button, title);
+        let tip: Str = send!(button, toolTip);
+        let menu: Obj = send!(bar.item, menu);
+        let count: isize = send!(menu, numberOfItems);
+        let mut repositories = vec![];
+        let actions = (0..count)
+            .filter_map(|i| {
+                let row: Obj = send!(menu,itemAtIndex:i);
+                let enabled: bool = send!(row, isEnabled);
+                let id = identifier(&row);
+                if id.starts_with("menuRepo:") {
+                    let title: Str = send!(row, title);
+                    let tip: Str = send!(row, toolTip);
+                    let state: isize = send!(row, state);
+                    repositories.push(json!({"title":title.to_string(), "tip":tip.to_string(),
+                        "selected":state==1}));
+                }
+                enabled.then_some(id)
+            })
+            .collect::<Vec<_>>();
+        report["menuBar"] = json!({"title":title.to_string(),"tip":tip.to_string(),
+            "template":template,"actions":actions,"repositories":repositories});
+    }
     if app.page == app::Page::Clone {
         report["verifiedSource"] = json!(app.form.verification);
         report["repoName"] = json!(app.form.name);
@@ -761,6 +793,27 @@ pub fn drive(app: &mut App) -> bool {
         }
         set!(button,performClick:Option::<&AnyObject>::None);
     }
+    if step["closeWindow"] == true {
+        set!(app.window,performClose:Option::<&AnyObject>::None);
+    }
+    if let Some(title) = step["menuBar"].as_str() {
+        let bar = app.menu_bar.as_ref().unwrap_or_else(|| fail("missing menu bar icon"));
+        let menu: Obj = send!(bar.item, menu);
+        let idx: isize = send!(menu,indexOfItemWithTitle:&*ns(title));
+        if idx < 0 {
+            fail(&format!("missing menu bar action {title}"));
+        }
+        let item: Obj = send!(menu,itemAtIndex:idx);
+        let enabled: bool = send!(item, isEnabled);
+        if !enabled {
+            fail(&format!("disabled menu bar action {title}"));
+        }
+        set!(menu,performActionForItemAtIndex:idx);
+    }
+    if let Some(name) = step["captureMenuBar"].as_str() {
+        let button: Obj = send!(app.menu_bar.as_ref().unwrap().item, button);
+        shot(&button, name);
+    }
     if let Some(key) = step["popup"].as_str() {
         let popup = app.layout.get(key).unwrap_or_else(|| fail(&format!("popup {key} missing")));
         let menu: Obj = send!(popup, menu);
@@ -822,7 +875,8 @@ pub fn drive(app: &mut App) -> bool {
         inspect(app, name)
     }
     if let Some(file) = step["write"].as_str() {
-        let root = app.root();
+        let root =
+            step["writeTab"].as_u64().map_or_else(|| app.root(), |n| app.cfg.open[n as usize].clone());
         if !root.starts_with(std::env::var_os("GITAA_TEST_ROOT").map(PathBuf::from).unwrap())
             || file.contains('/')
             || file.starts_with('.')

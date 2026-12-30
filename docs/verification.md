@@ -40,6 +40,8 @@ python3 -B tests/deliver.py --checks target/checks --launch target/launch --rebu
 
 ## macOS 界面与交互检查
 
+- `menu_bar_and_window` 和 `menu_bar_open_repositories` 检查菜单栏图标、简要状态、关窗监听、冲突置顶、标签切换、草稿恢复和状态范围的保存。
+- `menu_bar_mixed_repositories` 和 `menu_bar_untrusted_repository` 检查 Git、Mercurial、裸仓库与失效目录混合显示，核对未确认信任、仅显示当前仓库或仅显示程序坞图标时的后台读取范围。
 - `local_repository_views` 创建临时工作副本与本地远端，检查历史、深色主题、取消推送、暂存区和未提交行。克隆页用本地地址映射验证 SSH 形式的仓库地址和名称。
 - `history_and_diff` 从表格单元格实拍像素，比较内缩边缘、圆角和行中点，覆盖明暗外观。十万次提交用例在紧凑和常规窗口之间往返，验证历史选区仍在可视区域。
 - `double_click_branch_checkout` 向侧栏发送原生鼠标事件，核对取消、确认、当前分支、嵌套远程分支、本地跟踪关系与未提交修改。

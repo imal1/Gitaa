@@ -141,6 +141,23 @@ pub struct SavedView {
     pub file_filter: usize,
     pub scroll: BTreeMap<String, (f64, f64)>,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IconPlacement {
+    #[default]
+    Both,
+    MenuBar,
+    Dock,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuBarScope {
+    #[default]
+    Open,
+    Current,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -152,6 +169,9 @@ pub struct Config {
     pub recent: Vec<PathBuf>,
     pub theme: String,
     pub material: String,
+    pub icon_placement: IconPlacement,
+    pub menu_bar_scope: MenuBarScope,
+    pub menu_bar_summary: bool,
     pub paths: BTreeMap<String, String>,
     pub network: crate::network::Network,
     pub ai: crate::ai::Settings,
@@ -204,6 +224,9 @@ impl Default for Config {
             recent: vec![],
             theme: "system".into(),
             material: "standard".into(),
+            icon_placement: IconPlacement::Both,
+            menu_bar_scope: MenuBarScope::Open,
+            menu_bar_summary: false,
             paths: BTreeMap::new(),
             network: crate::network::Network::default(),
             ai: crate::ai::Settings::default(),
