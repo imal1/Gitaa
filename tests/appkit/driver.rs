@@ -715,9 +715,34 @@ pub fn drive(app: &mut App) -> bool {
             }
         }
     }
+    if step["checkPinned"] == true {
+        // Inspect actual drawRect: coverage before cacheDisplayInRect forces a full repaint.
+        let t = &app.layout.tables["diff"];
+        for row in 0..3isize {
+            let cell: Option<Obj> = send!(t.view,viewAtColumn:0isize,row:row,makeIfNecessary:false);
+            let Some(cell) = cell else { fail("missing visible diff row") };
+            let painted = super::art::take_last_draw(&cell);
+            if step["offsetX"].is_null() {
+                let visible: Rect = send!(cell, visibleRect);
+                let Some(dirty) = painted else { fail("diff row was not redrawn") };
+                if dirty.origin.x > visible.origin.x
+                    || dirty.origin.x + dirty.size.width < visible.origin.x + visible.size.width
+                {
+                    fail(&format!("diff row {row} redrew only {dirty:?} of {visible:?}"));
+                }
+            }
+        }
+    }
     if let Some(offset) = step["offsetX"].as_f64() {
         let t = &app.layout.tables["diff"];
+        let before = t.origin();
         t.restore(pt(offset, 0.));
+        if step["checkPinned"] == true {
+            if t.origin().x == before.x {
+                fail("diff did not scroll horizontally");
+            }
+            DRIVER.with_borrow_mut(|d| d.queue.push_front(json!({"checkPinned":true})));
+        }
     }
     if let Some(fields) = step["enabled"].as_object() {
         for (key, value) in fields {

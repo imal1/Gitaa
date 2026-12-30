@@ -132,11 +132,18 @@ define_class!(
             let bounds:Rect=send!(clip,bounds);
             let next=(bounds.origin.x,bounds.size.width);
             if self.ivars().viewport.replace(next)==next{return}
-            // AppKit can reuse the layer when scrolling horizontally. Redraw
-            // visible cells so the line numbers and hunk buttons stay pinned.
+            // The table and its cell canvases have separate backing layers.
+            // Invalidate only the visible, already materialized diff cells.
             let document:Option<Obj>=send!(clip,documentView);
             if let Some(view)=document{
-                set!(view,setNeedsDisplayInRect:bounds);
+                let rows:objc2_foundation::NSRange=send!(view,rowsInRect:bounds);
+                for row in rows.location..rows.end(){
+                    let cell:Option<Obj>=send!(view,viewAtColumn:0isize,row:row as isize,makeIfNecessary:false);
+                    if let Some(cell)=cell {
+                        let visible:Rect=send!(cell,visibleRect);
+                        set!(cell,setNeedsDisplayInRect:visible);
+                    }
+                }
             }
         }
         #[unsafe(method_id(tableView:pasteboardWriterForRow:))]

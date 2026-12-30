@@ -3053,6 +3053,49 @@ def side_by_side_diff():
 
 
 @test
+def horizontal_scroll_keeps_diff_columns_pinned():
+    p = init("scroll-diff")
+    old = "const previous = " + "value." * 19 + "OLD_END"
+    new = "const current = " + "value." * 19 + "NEW_END"
+    path = p / "README.md"
+    path.write_text(f"title\n{old}\n" + "context\n" * 15 + "old\n")
+    commit(p, "two hunks")
+    path.write_text(f"title\n{new}\n" + "context\n" * 15 + "new\n")
+    r = run(
+        "pinned-diff",
+        p,
+        [
+            "status",
+            "diffMode:split",
+            show("start"),
+            {"offsetX": 180, "checkPinned": True},
+            show("middle"),
+            {"offsetX": 99999, "checkPinned": True},
+            shot("end"),
+            {"resize": [1183, 770]},
+            {"offsetX": 0, "checkPinned": True},
+            show("resized"),
+            "diffMode:unified",
+            {"offsetX": 180, "checkPinned": True},
+            shot("unified"),
+            "diffMode:split",
+            {"offsetX": 99999},
+            select("diff", 0),
+            "mouse.diff:0",
+            show("staged"),
+        ],
+    )
+    assert r["start"]["diffView"]["split"] and r["start"]["diffView"]["left"] == 0
+    assert r["end"]["diffView"]["left"] > r["middle"]["diffView"]["left"] >= 179
+    assert r["resized"]["frames"]["diff"][2] < r["end"]["frames"]["diff"][2]
+    assert r["resized"]["diffView"]["left"] == 0
+    assert not r["unified"]["diffView"]["split"]
+    assert r["staged"]["staged"] == r["staged"]["pending"] == 1
+    assert git(p, "show", ":README.md").endswith("context\nold")
+    assert new in git(p, "show", ":README.md")
+
+
+@test
 def split_history_wrap_and_binary_preview():
     p = init("split-history")
     long = "修改后\t" + "长文本 👩‍💻 " * 50

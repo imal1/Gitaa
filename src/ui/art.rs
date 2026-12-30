@@ -168,6 +168,8 @@ pub type Drawing = Rc<dyn Fn(Rect, bool)>;
 struct PaintState {
     draw: RefCell<Option<Drawing>>,
     hovered: std::cell::Cell<bool>,
+    #[cfg(test)]
+    last_draw: std::cell::Cell<Option<Rect>>,
 }
 define_class!(
     // SAFETY: immutable drawing closure plus main-thread AppKit view.
@@ -181,6 +183,8 @@ define_class!(
         fn is_flipped(&self)->bool{true}
         #[unsafe(method(drawRect:))]
         fn draw(&self,_dirty:Rect){
+            #[cfg(test)]
+            self.ivars().last_draw.set(Some(_dirty));
             if let Some(draw)=self.ivars().draw.borrow().as_ref(){
                 let p:Option<Obj>=unsafe{msg_send![self,superview]};
                 let selected=p.is_some_and(|p|{
@@ -207,6 +211,10 @@ define_class!(
         }
     }
 );
+#[cfg(test)]
+pub fn take_last_draw(view: &Obj) -> Option<Rect> {
+    view.downcast_ref::<GitaaCanvas>().expect("canvas").ivars().last_draw.take()
+}
 pub fn canvas(r: Rect, draw: Drawing) -> Obj {
     let obj = GitaaCanvas::alloc(mtm()).set_ivars(PaintState::default());
     let obj: Retained<GitaaCanvas> = unsafe { msg_send![super(obj),initWithFrame:r] };

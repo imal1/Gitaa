@@ -1236,7 +1236,16 @@ impl App {
         let sign_w = 22.;
         let gutter = if split { column + 1. } else { 2. * column + 1. };
         let pane_width = if split { (parent.w() / 2.).floor() } else { parent.w() };
-        let available = (pane_width - gutter - sign_w - 10.).max(30.);
+        // Wrapping can make the vertical scrollbar appear after row measurement.
+        // Keep both sides on the same line breaks, clear of a non-overlay scroller.
+        let style: isize = send!(table.scroll, scrollerStyle);
+        let padding = if wrap && style == 0 {
+            let scroller: Obj = send!(table.scroll, verticalScroller);
+            scroller.w() + 4.
+        } else {
+            10.
+        };
+        let available = (pane_width - gutter - sign_w - padding).max(30.);
         let advance = |text: &str| {
             let measured: NSSize = send!(ns(text),sizeWithAttributes:&*attr);
             measured.width
@@ -1338,6 +1347,7 @@ impl App {
                 let l = &patch.lines[i];
                 let h = r.size.height;
                 let (left, visible) = viewport.get();
+                let visible = visible.min(r.size.width);
                 if l.kind == LineKind::Hunk {
                     if on {
                         p.selection(rect(left, 0., visible, h));
@@ -1377,11 +1387,13 @@ impl App {
                 }
                 // Both sides share a single scroll view. Clip the code inside
                 // each half while the line numbers and divider stay fixed.
-                let width = if split { (visible / 2.).floor() } else { visible };
+                // The header spans the scroll view, including any non-overlay scrollbar.
+                let divider = if split { pane_width.min(visible) } else { visible };
                 for (side, index) in
                     [pair.old, pair.new].into_iter().enumerate().take(if split { 2 } else { 1 })
                 {
-                    let x = left + side as f64 * width;
+                    let x = left + side as f64 * divider;
+                    let width = if side == 0 { divider } else { visible - divider };
                     let pane = rect(x, 0., width, h);
                     let Some(i) = index else {
                         if !on {
@@ -1434,7 +1446,7 @@ impl App {
                     print(rect(x + gutter + 1., 0., sign_w, line_h), sign, &face, color, 1);
                 }
                 if split {
-                    fill(rect(left + width, 0., 1., h), p.line);
+                    fill(rect(left + divider, 0., 1., h), p.line);
                 }
             },
         );
