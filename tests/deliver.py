@@ -118,7 +118,7 @@ summary = {
     ],
 }
 
-source_names = [".gitignore", "Cargo.lock", "Cargo.toml", "README.md", "rustfmt.toml"]
+source_names = [".gitignore", "Cargo.lock", "Cargo.toml", "LICENSE", "README.md", "rustfmt.toml"]
 for directory in ["docs", "src", "tests", "resources", "scripts"]:
     for p in sorted((root / directory).rglob("*")):
         if (

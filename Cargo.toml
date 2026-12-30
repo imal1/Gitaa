@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.88"
 description = "Native macOS Git and Mercurial client"
 publish = false
+license-file = "LICENSE"
 
 [dependencies]
 libc = "0.2"

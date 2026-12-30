@@ -89,3 +89,7 @@ scripts/package.sh
 ## 核心代码
 
 `src/ui` 包含 AppKit 生命周期、原生表格、分割视图、提交图、仓库工作区、操作弹窗、网络服务和钥匙串接口。`src/vcs` 处理 Git、Mercurial 数据解析和差异操作。`src/runner.rs` 管理进程、参数、取消和流式导出。`src/network.rs` 处理仅对本应用生效的代理和证书设置。`src/config.rs` 负责偏好与会话持久化。Swift 用于生成图标，应用运行时无需安装 Swift 工具链。
+
+## 许可证
+
+Gitaa 的原创代码采用 [MITNC-1.1（No Capture）](LICENSE)。第三方组件保留各自的许可证。
