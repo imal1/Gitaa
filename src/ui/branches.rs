@@ -978,7 +978,11 @@ impl App {
                 }
                 local.enable(tracking.on());
             });
-            if !d.run("检出 / 更新", "检出") {
+            let title = match refs.get(initial.wrapping_sub(1)) {
+                Some(r) if r.kind == RefKind::Remote => format!("检出远程分支「{}」", r.name),
+                _ => "检出 / 更新".into(),
+            };
+            if !d.run(&title, "检出") {
                 return Ok(());
             }
             (d, false)

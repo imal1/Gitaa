@@ -520,13 +520,38 @@ pub fn drive(app: &mut App) -> bool {
         let id = app
             .nav
             .iter()
-            .position(|n| n.title.starts_with(name))
+            .position(|n| {
+                n.title.starts_with(name)
+                    && (step["remote"] != true
+                        || n.action
+                            .strip_prefix("ref:")
+                            .and_then(|s| s.parse::<usize>().ok())
+                            .and_then(|idx| app.s.snapshot.refs.get(idx))
+                            .is_some_and(|r| r.kind == gitaa::vcs::repo::RefKind::Remote))
+            })
             .unwrap_or_else(|| fail(&format!("no nav item {name}")));
         t.select(&[id], true);
         if t.selected() != [id] {
             fail(&format!("could not select {name}"))
         }
-        if step["context"].as_bool() != Some(true) {
+        if step["double"] == true {
+            // Deliver the second click to the current outline, even if the first
+            // click's jump to history has replaced the original table.
+            let view = &t.view;
+            let row: isize = send!(view, selectedRow);
+            let area: Rect = send!(view,rectOfRow:row);
+            let point = pt(area.size.width * 0.65, area.origin.y + area.size.height / 2.);
+            let loc: NSPoint = send!(view,convertPoint:point,toView:Option::<&AnyObject>::None);
+            let number: isize = send!(app.window, windowNumber);
+            let event = |kind: usize| -> Obj {
+                unsafe {
+                    msg_send![class!(NSEvent),mouseEventWithType:kind,location:loc,modifierFlags:0usize,timestamp:0.0f64,windowNumber:number,context:Option::<&AnyObject>::None,eventNumber:1isize,clickCount:2isize,pressure:1.0f32]
+                }
+            };
+            let application: Obj = unsafe { msg_send![class!(NSApplication), sharedApplication] };
+            set!(application,postEvent:&*event(2),atStart:true);
+            set!(view,mouseDown:&*event(1));
+        } else if step["context"].as_bool() != Some(true) {
             app.handle("nav")
         }
     }

@@ -2234,6 +2234,61 @@ def rapid_selection_and_patch_safety():
 
 
 @test
+def double_click_branch_checkout():
+    p = init("branch-double-click")
+    git(p, "branch", "feature/local")
+    git(p, "remote", "add", "origin", str(p))
+    git(p, "update-ref", "refs/remotes/origin/feature/remote", "HEAD")
+    (p / "README.md").write_text("working copy\n")
+    local = {"nav": "local", "double": True}
+    remote = {"nav": "remote", "double": True}
+    r = run(
+        "branch-double-click",
+        p,
+        [
+            {"nav": "local"},
+            {**local, "dialogs": [{"title": "检出「feature/local」", "answer": 1}]},
+            show("cancel-local"),
+            {**local, "dialogs": [{"title": "检出", "answer": 0}]},
+            show("local"),
+            local,
+            {"expand": "远程仓库"},
+            {"nav": "remote"},
+            {
+                **remote,
+                "dialogs": [{"title": "检出远程分支「origin/feature/remote」", "cancel": True}],
+            },
+            show("cancel-remote"),
+            {
+                **remote,
+                "dialogs": [
+                    {
+                        "title": "检出远程分支",
+                        "interactions": [{"expect": {"local": "feature/remote", "tracking": True}}],
+                    }
+                ],
+            },
+            show("remote"),
+            {"nav": "main", "double": True, "dialogs": [{"title": "检出", "answer": 0}]},
+            {"expand": "远程仓库"},
+            {
+                **remote,
+                "remote": True,
+                "dialogs": [
+                    {"title": "检出远程分支", "interactions": [{"expect": {"local": "feature/remote"}}]}
+                ],
+            },
+            show("existing"),
+        ],
+    )
+    assert r["cancel-local"]["branch"] == "main"
+    assert r["local"]["branch"] == r["cancel-remote"]["branch"] == "feature/local"
+    assert r["remote"]["branch"] == r["existing"]["branch"] == "feature/remote"
+    assert git(p, "rev-parse", "--abbrev-ref", "@{upstream}") == "origin/feature/remote"
+    assert (p / "README.md").read_text() == "working copy\n"
+
+
+@test
 def tracking_checkout_and_guarded_reset():
     p = init("track-ui")
     origin = root / "checkout.git"
